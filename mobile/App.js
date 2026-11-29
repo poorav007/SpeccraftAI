@@ -3,6 +3,7 @@ import {
   AccessibilityInfo,
   Animated,
   Dimensions,
+  PanResponder,
   Platform,
   ScrollView,
   StyleSheet,
