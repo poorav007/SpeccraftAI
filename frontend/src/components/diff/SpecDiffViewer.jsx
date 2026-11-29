@@ -97,21 +97,40 @@ export default function SpecDiffViewer({ changes = [] }) {
 
   return (
     <div>
-      {/* AI Changelog & Review Cards Trigger Bar */}
-      <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-        <span className="small text-secondary sc-tabular-nums">
-          Showing <strong>{changes.length}</strong> structural change(s)
-        </span>
-        <button
-          type="button"
-          className="btn btn-sm btn-outline-primary"
-          onClick={handleSummarizeDiff}
-          disabled={aiLoading}
+      {/* Hero AI Release Summary & Mobile Review Cards Callout */}
+      {!aiSummary && (
+        <div
+          className="sc-card p-3 mb-4 d-flex justify-content-between align-items-center flex-wrap gap-3"
+          style={{
+            background: "var(--sc-accent-subtle)",
+            borderColor: "var(--sc-post-border)",
+          }}
         >
-          <Sparkles size={13} aria-hidden="true" />
-          <span>{aiLoading ? "Summarizing..." : "AI Summarize Changes"}</span>
-        </button>
-      </div>
+          <div className="d-flex align-items-start gap-2">
+            <Sparkles size={17} className="text-primary mt-1 flex-shrink-0" aria-hidden="true" />
+            <div>
+              <div className="fw-bold small">AI Release Summary &amp; Mobile Review Cards</div>
+              <div className="text-secondary small sc-tabular-nums">
+                Summarize {changes.length} structural change(s) into plain-English consumer impact &amp; Expo Go swipe review cards.
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-primary btn-sm fw-semibold"
+            onClick={handleSummarizeDiff}
+            disabled={aiLoading}
+          >
+            <Sparkles size={14} aria-hidden="true" />
+            <span>
+              {aiLoading
+                ? "Generating Release Summary..."
+                : "Generate AI Release Summary & Review Cards"}
+            </span>
+          </button>
+        </div>
+      )}
 
       {/* AI Migration & Diff Review Cards */}
       {aiSummary && (

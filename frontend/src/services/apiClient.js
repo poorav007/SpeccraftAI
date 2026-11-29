@@ -5,7 +5,24 @@
  * Includes timeout handling and graceful offline fallback detection.
  */
 
+import { readByokConfig } from "../utils/aiHelpers.js";
+
 const PROD_RENDER_API_URL = "https://speccraftai.onrender.com/api";
+
+function buildAiHeaders() {
+  const headers = { "Content-Type": "application/json" };
+  const byok = readByokConfig();
+  if (byok.provider && byok.provider !== "server") {
+    headers["X-SpecCraft-AI-Provider"] = byok.provider;
+  }
+  if (byok.apiKey) {
+    headers["X-SpecCraft-AI-Key"] = byok.apiKey;
+  }
+  if (byok.ollamaUrl) {
+    headers["X-SpecCraft-Ollama-Url"] = byok.ollamaUrl;
+  }
+  return headers;
+}
 
 /**
  * Normalize VITE_API_BASE_URL so hosts with or without https:// or /api suffix resolve cleanly.
@@ -372,7 +389,7 @@ export async function enrichEndpointDocs(endpoint, { signal } = {}) {
   try {
     const res = await fetchWithTimeout(`${API_BASE_URL}/ai/enrich-endpoint`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAiHeaders(),
       body: JSON.stringify({
         method: endpoint?.method || "get",
         path: endpoint?.path || "/",
@@ -402,7 +419,7 @@ export async function explainSchemaField(fieldPayload, { signal } = {}) {
   try {
     const res = await fetchWithTimeout(`${API_BASE_URL}/ai/explain-schema`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAiHeaders(),
       body: JSON.stringify(fieldPayload),
       signal,
     });
@@ -423,7 +440,7 @@ export async function summarizeSpecDiff(diffReport, { signal } = {}) {
   try {
     const res = await fetchWithTimeout(`${API_BASE_URL}/ai/summarize-diff`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: buildAiHeaders(),
       body: JSON.stringify({
         summary: diffReport?.summary || {},
         changes: diffReport?.changes || [],

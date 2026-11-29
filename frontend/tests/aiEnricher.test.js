@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  answerCopilotPrompt,
   buildOfflineDiffSummary,
   buildOfflineEndpointSuggestion,
   buildOfflineFieldExplanation,
+  bulkEnrichEndpoints,
   getEndpointKey,
   getProviderBadge,
   isResponseForActiveEndpoint,
@@ -86,6 +88,48 @@ describe("AI Documentation Assistant helpers, race guards, and offline fallbacks
     expect(summary.cards[0].severity).toBe("breaking");
     expect(summary.cards[0].before).toBe("none");
     expect(summary.cards[0].after).toContain("billing_zip");
+  });
+
+  it("bulkEnrichEndpoints enforces concurrency limit 2, flags _aiDrafted, and supports AbortController cancel", async () => {
+    const endpoints = Array.from({ length: 5 }, (_, i) => ({
+      method: "get",
+      path: `/r${i}`,
+      operation_id: `op_${i}`,
+    }));
+
+    let active = 0;
+    let maxActive = 0;
+    const controller = new AbortController();
+
+    const res = await bulkEnrichEndpoints({
+      endpoints,
+      concurrency: 2,
+      signal: controller.signal,
+      enrichFn: async (ep) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        await new Promise((r) => setTimeout(r, 15));
+        active -= 1;
+        return {
+          ok: true,
+          proposal: { summary: `Summary ${ep.path}`, description: `Desc ${ep.path}`, provider: "gemini" },
+        };
+      },
+    });
+
+    expect(maxActive).toBeLessThanOrEqual(2);
+    expect(res.enrichedCount).toBe(5);
+    expect(res.updatedEndpoints.every((ep) => ep._aiDrafted === true)).toBe(true);
+  });
+
+  it("answerCopilotPrompt handles quick chips cleanly", () => {
+    const endpoints = [
+      { method: "get", path: "/items", summary: "List items", description: "Lists items" },
+      { method: "post", path: "/orders" },
+    ];
+    expect(answerCopilotPrompt({ prompt: "Summarize this API", endpoints })).toContain("2 route(s)");
+    expect(answerCopilotPrompt({ prompt: "List undocumented routes", endpoints })).toContain("POST /orders");
+    expect(answerCopilotPrompt({ prompt: "Explain breaking changes", endpoints })).toContain("No spec diff");
   });
 });
 

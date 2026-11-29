@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Toaster, toast } from "sonner";
+import AiCopilotDrawer from "./components/common/AiCopilotDrawer.jsx";
 import Navbar from "./components/common/Navbar.jsx";
 import AstAnalysisPage from "./pages/AstAnalysisPage.jsx";
 import CodebaseImportPage from "./pages/CodebaseImportPage.jsx";
@@ -26,6 +27,7 @@ function readInitialTheme() {
 export default function App() {
   const [state, setState] = useState(() => loadState());
   const [activeScreen, setActiveScreen] = useState("import");
+  const [aiCopilotOpen, setAiCopilotOpen] = useState(false);
   const [theme, setTheme] = useState(readInitialTheme);
   const [parseMetadata, setParseMetadata] = useState({
     schemas: {},
@@ -188,6 +190,19 @@ export default function App() {
     return result;
   }
 
+  function handleBulkUpdateEndpoints(updatedEndpoints = []) {
+    const cleanEndpoints = updatedEndpoints.map(({ _overlaySource, ...rest }) => rest);
+    const nextState = {
+      ...state,
+      endpoints: cleanEndpoints,
+    };
+    const result = saveState(nextState);
+    if (result.ok) {
+      setState(nextState);
+    }
+    return result;
+  }
+
   function handleDismissOrphanedKey(key) {
     setParseMetadata((prev) => ({
       ...prev,
@@ -224,8 +239,19 @@ export default function App() {
         backendStatus={{ ...backendStatus, online: effectiveBackendOnline }}
         onToggleLocalMode={handleToggleManualLocalMode}
         onReset={handleReset}
+        onOpenAiCopilot={() => setAiCopilotOpen(true)}
         theme={theme}
         onToggleTheme={handleToggleTheme}
+      />
+
+      {/* Persistent AI Copilot Drawer */}
+      <AiCopilotDrawer
+        isOpen={aiCopilotOpen}
+        onClose={() => setAiCopilotOpen(false)}
+        endpoints={state.endpoints || []}
+        schemas={parseMetadata.schemas}
+        spec={state.specs?.["parsed-preview"] || null}
+        onNavigate={(screenId) => setActiveScreen(screenId)}
       />
 
       {/* Main Studio Workspace */}
@@ -268,6 +294,7 @@ export default function App() {
               orphanedOverlayKeys={parseMetadata.orphanedOverlayKeys}
               onDismissOrphanedKey={handleDismissOrphanedKey}
               onUpdateEndpoint={handleUpdateEndpoint}
+              onBulkUpdateEndpoints={handleBulkUpdateEndpoints}
               onNavigate={(screenId) => setActiveScreen(screenId)}
             />
           )}
