@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   Animated,
   Dimensions,
-  PanResponder,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -27,8 +28,90 @@ import {
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
 const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.28;
+const MONO_FONT = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" });
+const THEME_KEY = "speccraft_mobile_theme";
+
+const THEMES = {
+  dark: {
+    canvas: "#0B0D10",
+    surface: "#12151A",
+    elevated: "#191D24",
+    border: "rgba(255, 255, 255, 0.10)",
+    borderStrong: "rgba(255, 255, 255, 0.18)",
+    textPrimary: "#F3F4F6",
+    textSecondary: "#A6B0BE",
+    textMuted: "#8E97A4",
+    accent: "#3B82F6",
+    accentSubtle: "rgba(59, 130, 246, 0.14)",
+    get: "#34D399",
+    getBg: "rgba(16, 185, 129, 0.14)",
+    getBorder: "rgba(16, 185, 129, 0.35)",
+    post: "#60A5FA",
+    postBg: "rgba(59, 130, 246, 0.14)",
+    postBorder: "rgba(59, 130, 246, 0.35)",
+    put: "#FBBF24",
+    putBg: "rgba(245, 158, 11, 0.14)",
+    putBorder: "rgba(245, 158, 11, 0.35)",
+    breaking: "#FB7185",
+    breakingBg: "rgba(244, 63, 94, 0.14)",
+    breakingBorder: "rgba(244, 63, 94, 0.38)",
+    other: "#9CA3AF",
+    otherBg: "rgba(156, 163, 175, 0.14)",
+    otherBorder: "rgba(156, 163, 175, 0.30)",
+  },
+  light: {
+    canvas: "#FAFAFA",
+    surface: "#FFFFFF",
+    elevated: "#F3F4F6",
+    border: "#E5E7EB",
+    borderStrong: "#D1D5DB",
+    textPrimary: "#111827",
+    textSecondary: "#4B5563",
+    textMuted: "#525B68",
+    accent: "#2563EB",
+    accentSubtle: "rgba(37, 99, 235, 0.10)",
+    get: "#047857",
+    getBg: "rgba(16, 185, 129, 0.12)",
+    getBorder: "rgba(4, 120, 87, 0.30)",
+    post: "#1D4ED8",
+    postBg: "rgba(59, 130, 246, 0.12)",
+    postBorder: "rgba(29, 78, 216, 0.30)",
+    put: "#B45309",
+    putBg: "rgba(245, 158, 11, 0.12)",
+    putBorder: "rgba(180, 83, 9, 0.30)",
+    breaking: "#BE123C",
+    breakingBg: "rgba(244, 63, 94, 0.12)",
+    breakingBorder: "rgba(190, 18, 60, 0.32)",
+    other: "#4B5563",
+    otherBg: "rgba(107, 114, 128, 0.12)",
+    otherBorder: "rgba(75, 85, 99, 0.28)",
+  },
+};
+
+function parseCardEndpoint(endpointStr = "") {
+  const trimmed = String(endpointStr).trim();
+  const spaceIdx = trimmed.indexOf(" ");
+  if (spaceIdx === -1) {
+    return { method: "", path: trimmed || "/" };
+  }
+  return {
+    method: trimmed.slice(0, spaceIdx).toUpperCase(),
+    path: trimmed.slice(spaceIdx + 1).trim() || "/",
+  };
+}
+
+function getMethodColors(method, palette) {
+  const m = String(method || "").toUpperCase();
+  if (m === "GET") return { color: palette.get, bg: palette.getBg, border: palette.getBorder };
+  if (m === "POST") return { color: palette.post, bg: palette.postBg, border: palette.postBorder };
+  if (m === "PUT" || m === "PATCH") return { color: palette.put, bg: palette.putBg, border: palette.putBorder };
+  if (m === "DELETE") return { color: palette.breaking, bg: palette.breakingBg, border: palette.breakingBorder };
+  return { color: palette.other, bg: palette.otherBg, border: palette.otherBorder };
+}
 
 export default function App() {
+  const [theme, setTheme] = useState("dark");
+  const [reduceMotion, setReduceMotion] = useState(false);
   const [lanIp, setLanIp] = useState("https://speccraftai.onrender.com");
   const [prTarget, setPrTarget] = useState("poorav007/SpeccraftAI#1");
   const [showSettings, setShowSettings] = useState(false);
@@ -39,22 +122,39 @@ export default function App() {
   const [statusMsg, setStatusMsg] = useState("");
 
   const pan = useRef(new Animated.ValueXY()).current;
+  const palette = THEMES[theme] || THEMES.dark;
 
   useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.("reduceMotionChanged", setReduceMotion);
+
     async function hydrateStorage() {
       try {
-        const [savedUrl, savedDecisions] = await Promise.all([
+        const [savedUrl, savedDecisions, savedTheme] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEYS.LAN_URL),
           AsyncStorage.getItem(STORAGE_KEYS.DECISIONS),
+          AsyncStorage.getItem(THEME_KEY),
         ]);
         if (savedUrl) setLanIp(savedUrl);
         if (savedDecisions) setDecisions(JSON.parse(savedDecisions));
+        if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
       } catch {
         // Ignore storage read errors in fresh Expo Go sandboxes
       }
     }
     hydrateStorage();
+    return () => sub?.remove?.();
   }, []);
+
+  async function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try {
+      await AsyncStorage.setItem(THEME_KEY, next);
+    } catch {
+      // Safe fallback
+    }
+  }
 
   const cards = cardsPayload.cards || [];
   const activeCard = cards[currentIndex] || null;
@@ -69,18 +169,27 @@ export default function App() {
     }
   }
 
+  async function commitDecision(direction) {
+    if (!activeCard) return;
+    const nextMap = recordSwipeDecision(decisions, activeCard, direction);
+    await persistDecisions(nextMap);
+    pan.setValue({ x: 0, y: 0 });
+    setCurrentIndex((i) => i + 1);
+  }
+
   function completeCardSwipe(direction) {
     if (!activeCard) return;
+    if (reduceMotion) {
+      commitDecision(direction);
+      return;
+    }
     const toX = direction === "approved" ? SCREEN_WIDTH + 80 : -SCREEN_WIDTH - 80;
     Animated.timing(pan, {
       toValue: { x: toX, y: 0 },
       duration: 180,
       useNativeDriver: false,
-    }).start(async () => {
-      const nextMap = recordSwipeDecision(decisions, activeCard, direction);
-      await persistDecisions(nextMap);
-      pan.setValue({ x: 0, y: 0 });
-      setCurrentIndex((i) => i + 1);
+    }).start(() => {
+      commitDecision(direction);
     });
   }
 
@@ -100,19 +209,19 @@ export default function App() {
           } else {
             Animated.spring(pan, {
               toValue: { x: 0, y: 0 },
-              friction: 6,
+              friction: 7,
               useNativeDriver: false,
             }).start();
           }
         },
       }),
-    [activeCard, decisions]
+    [activeCard, decisions, reduceMotion]
   );
 
   async function handleFetchFromLan() {
     const normalized = normalizeLanBaseUrl(lanIp);
     if (!normalized) {
-      setStatusMsg("Enter a valid laptop LAN IP (e.g. 192.168.1.42:8000)");
+      setStatusMsg("Enter a valid Backend URL or LAN IP (e.g. 192.168.1.42:8000)");
       return;
     }
     try {
@@ -141,12 +250,12 @@ export default function App() {
     if (res.ok && res.data?.cards) {
       setCardsPayload(res.data);
       setCurrentIndex(0);
-      setSourceMode(`Live LAN (${normalized})`);
+      setSourceMode(`Cloud/LAN (${normalized})`);
       setStatusMsg(`Loaded ${res.data.cards.length} card(s) via ${res.data.provider}`);
     } else {
       setCardsPayload(sampleCardsData);
       setSourceMode("Offline sample cards.json (fallback)");
-      setStatusMsg(`LAN unreachable (${res.error}); using offline sample.`);
+      setStatusMsg(`Unreachable (${res.error}); using offline sample.`);
     }
   }
 
@@ -176,43 +285,104 @@ export default function App() {
     }
   }
 
-  const cardRotate = pan.x.interpolate({
-    inputRange: [-SCREEN_WIDTH / 2, 0, SCREEN_WIDTH / 2],
-    outputRange: ["-7deg", "0deg", "7deg"],
-    extrapolate: "clamp",
-  });
+  const cardRotate = reduceMotion
+    ? "0deg"
+    : pan.x.interpolate({
+        inputRange: [-SCREEN_WIDTH / 2, 0, SCREEN_WIDTH / 2],
+        outputRange: ["-7deg", "0deg", "7deg"],
+        extrapolate: "clamp",
+      });
+
+  const activeParsed = activeCard ? parseCardEndpoint(activeCard.endpoint) : null;
+  const activeMethodColors = activeParsed
+    ? getMethodColors(activeParsed.method, palette)
+    : null;
+  const isBreakingCard = activeCard?.severity === "breaking";
 
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={styles.root}>
-        <StatusBar style="dark" />
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.title}>SpecCraft Swipe Review</Text>
-            <Text style={styles.subtitle}>{sourceMode}</Text>
+      <SafeAreaView style={[styles.root, { backgroundColor: palette.canvas }]}>
+        <StatusBar style={theme === "dark" ? "light" : "dark"} />
+
+        {/* Studio Top Header */}
+        <View style={[styles.header, { borderBottomColor: palette.border }]}>
+          <View style={styles.brandGroup}>
+            <View style={[styles.brandMark, { backgroundColor: palette.accentSubtle, borderColor: palette.postBorder }]}>
+              <Text style={[styles.brandMarkText, { color: palette.post }]}>SC</Text>
+            </View>
+            <View>
+              <Text style={[styles.title, { color: palette.textPrimary }]}>SpecCraft Swipe Review</Text>
+              <Text style={[styles.subtitle, { color: palette.textMuted }]}>{sourceMode}</Text>
+            </View>
           </View>
-          <TouchableOpacity
-            style={styles.settingsBtn}
-            onPress={() => setShowSettings((v) => !v)}
-          >
-            <Text style={styles.settingsBtnText}>{showSettings ? "Hide Settings" : "Backend / PR"}</Text>
-          </TouchableOpacity>
+
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              style={[styles.iconBtn, { backgroundColor: palette.elevated, borderColor: palette.border }]}
+              onPress={toggleTheme}
+              accessibilityLabel={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            >
+              <Text style={[styles.settingsBtnText, { color: palette.textSecondary }]}>
+                {theme === "dark" ? "Light" : "Dark"}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.settingsBtn,
+                {
+                  backgroundColor: showSettings ? palette.accentSubtle : palette.elevated,
+                  borderColor: showSettings ? palette.accent : palette.border,
+                },
+              ]}
+              onPress={() => setShowSettings((v) => !v)}
+            >
+              <Text style={[styles.settingsBtnText, { color: palette.textPrimary }]}>
+                {showSettings ? "Hide Settings" : "Backend / PR"}
+              </Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
+        {/* Backend / PR Settings Panel */}
         {showSettings && (
-          <View style={styles.settingsBox}>
-            <Text style={styles.label}>SpecCraft Backend URL (Cloud Render or Laptop LAN IP)</Text>
+          <View
+            style={[
+              styles.settingsBox,
+              { backgroundColor: palette.surface, borderColor: palette.border },
+            ]}
+          >
+            <Text style={[styles.label, { color: palette.textSecondary }]}>
+              SpecCraft Backend URL (Cloud Render or Laptop LAN IP)
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: palette.elevated,
+                  borderColor: palette.borderStrong,
+                  color: palette.textPrimary,
+                },
+              ]}
+              placeholderTextColor={palette.textMuted}
               value={lanIp}
               onChangeText={setLanIp}
               placeholder="https://speccraftai.onrender.com or 192.168.1.42:8000"
               autoCapitalize="none"
               autoCorrect={false}
             />
-            <Text style={styles.label}>GitHub PR Target (owner/repo#number)</Text>
+            <Text style={[styles.label, { color: palette.textSecondary }]}>
+              GitHub PR Target (owner/repo#number)
+            </Text>
             <TextInput
-              style={styles.input}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: palette.elevated,
+                  borderColor: palette.borderStrong,
+                  color: palette.textPrimary,
+                },
+              ]}
+              placeholderTextColor={palette.textMuted}
               value={prTarget}
               onChangeText={setPrTarget}
               placeholder="poorav007/SpeccraftAI#12"
@@ -220,11 +390,17 @@ export default function App() {
               autoCorrect={false}
             />
             <View style={styles.row}>
-              <TouchableOpacity style={styles.primaryBtn} onPress={handleFetchFromLan}>
+              <TouchableOpacity
+                style={[styles.primaryBtn, { backgroundColor: palette.accent }]}
+                onPress={handleFetchFromLan}
+              >
                 <Text style={styles.btnTextWhite}>Fetch Live Diff</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={styles.secondaryBtn}
+                style={[
+                  styles.secondaryBtn,
+                  { backgroundColor: palette.elevated, borderColor: palette.borderStrong },
+                ]}
                 onPress={() => {
                   setCardsPayload(sampleCardsData);
                   setCurrentIndex(0);
@@ -232,20 +408,50 @@ export default function App() {
                   setStatusMsg("Switched to bundled offline cards.json.");
                 }}
               >
-                <Text style={styles.btnTextDark}>Offline Sample</Text>
+                <Text style={[styles.btnTextSecondary, { color: palette.textPrimary }]}>
+                  Offline Sample
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
         )}
 
-        {Boolean(statusMsg) && <Text style={styles.status}>{statusMsg}</Text>}
+        {Boolean(statusMsg) && (
+          <Text style={[styles.status, { color: palette.post }]}>{statusMsg}</Text>
+        )}
 
+        {/* Tabular Counters Row */}
         <View style={styles.counterRow}>
-          <Text style={[styles.counterPill, styles.approvePill]}>Approved: {stats.approved}</Text>
-          <Text style={[styles.counterPill, styles.blockPill]}>Blocked: {stats.blocked}</Text>
-          <Text style={styles.counterPill}>
-            Card {Math.min(currentIndex + 1, cards.length)} / {cards.length}
-          </Text>
+          <View
+            style={[
+              styles.counterPill,
+              { backgroundColor: palette.getBg, borderColor: palette.getBorder },
+            ]}
+          >
+            <Text style={[styles.counterPillText, { color: palette.get }]}>
+              Approved: {stats.approved}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.counterPill,
+              { backgroundColor: palette.breakingBg, borderColor: palette.breakingBorder },
+            ]}
+          >
+            <Text style={[styles.counterPillText, { color: palette.breaking }]}>
+              Blocked: {stats.blocked}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.counterPill,
+              { backgroundColor: palette.elevated, borderColor: palette.border },
+            ]}
+          >
+            <Text style={[styles.counterPillText, { color: palette.textSecondary }]}>
+              Card {Math.min(currentIndex + 1, cards.length)} / {cards.length}
+            </Text>
+          </View>
         </View>
 
         {activeCard ? (
@@ -254,71 +460,190 @@ export default function App() {
               {...panResponder.panHandlers}
               style={[
                 styles.card,
-                { transform: [{ translateX: pan.x }, { rotate: cardRotate }] },
+                {
+                  backgroundColor: palette.surface,
+                  borderColor: palette.borderStrong,
+                  borderLeftWidth: 3,
+                  borderLeftColor: isBreakingCard ? palette.breaking : palette.get,
+                  transform: [{ translateX: pan.x }, { rotate: cardRotate }],
+                },
               ]}
             >
+              {/* Card Header: Scalar Method Pill + Monospace Path + Severity Pill */}
               <View style={styles.cardTop}>
-                <Text style={styles.endpoint}>{activeCard.endpoint}</Text>
+                <View style={styles.endpointWrap}>
+                  {Boolean(activeParsed?.method) && (
+                    <View
+                      style={[
+                        styles.methodPill,
+                        {
+                          backgroundColor: activeMethodColors.bg,
+                          borderColor: activeMethodColors.border,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.methodPillText, { color: activeMethodColors.color }]}>
+                        {activeParsed.method}
+                      </Text>
+                    </View>
+                  )}
+                  <Text style={[styles.endpointPath, { color: palette.textPrimary }]}>
+                    {activeParsed?.path || activeCard.endpoint}
+                  </Text>
+                </View>
+
                 <View
                   style={[
                     styles.sevBadge,
-                    activeCard.severity === "breaking" ? styles.sevBreaking : styles.sevSafe,
+                    {
+                      backgroundColor: isBreakingCard ? palette.breakingBg : palette.getBg,
+                      borderColor: isBreakingCard ? palette.breakingBorder : palette.getBorder,
+                    },
                   ]}
                 >
-                  <Text style={styles.sevText}>
-                    {activeCard.severity === "breaking" ? "BREAKING" : "NON-BREAKING"}
+                  <Text
+                    style={[
+                      styles.sevText,
+                      { color: isBreakingCard ? palette.breaking : palette.get },
+                    ]}
+                  >
+                    {isBreakingCard ? "BREAKING" : "SAFE"}
                   </Text>
                 </View>
               </View>
-              <Text style={styles.impact}>{activeCard.one_line_impact}</Text>
-              <View style={styles.diffBox}>
-                <Text style={styles.diffLabel}>Before:</Text>
-                <Text style={styles.diffCode}>{activeCard.before}</Text>
-                <Text style={[styles.diffLabel, { marginTop: 8 }]}>After:</Text>
-                <Text style={styles.diffCode}>{activeCard.after}</Text>
+
+              <Text style={[styles.impact, { color: palette.textSecondary }]}>
+                {activeCard.one_line_impact}
+              </Text>
+
+              {/* Red / Green Before -> After Diff Strips */}
+              <View style={styles.diffGroup}>
+                <View
+                  style={[
+                    styles.diffStrip,
+                    { backgroundColor: palette.breakingBg, borderColor: palette.breakingBorder },
+                  ]}
+                >
+                  <Text style={[styles.diffLabel, { color: palette.breaking }]}>BEFORE (S1)</Text>
+                  <Text style={[styles.diffCode, { color: palette.breaking }]}>
+                    - {activeCard.before}
+                  </Text>
+                </View>
+
+                <View
+                  style={[
+                    styles.diffStrip,
+                    { backgroundColor: palette.getBg, borderColor: palette.getBorder },
+                  ]}
+                >
+                  <Text style={[styles.diffLabel, { color: palette.get }]}>AFTER (S2)</Text>
+                  <Text style={[styles.diffCode, { color: palette.get }]}>
+                    + {activeCard.after}
+                  </Text>
+                </View>
               </View>
-              <Text style={styles.swipeHint}>Swipe Left to Block · Swipe Right to Approve</Text>
+
+              <Text style={[styles.swipeHint, { color: palette.textMuted }]}>
+                Swipe Left to Block · Swipe Right to Approve
+              </Text>
             </Animated.View>
 
+            {/* Touch Action Buttons */}
             <View style={styles.actionRow}>
               <TouchableOpacity
-                style={[styles.actionBtn, styles.blockBtn]}
+                style={[
+                  styles.actionBtn,
+                  { backgroundColor: palette.breakingBg, borderColor: palette.breakingBorder },
+                ]}
                 onPress={() => completeCardSwipe("blocked")}
               >
-                <Text style={styles.btnTextWhite}>✕ Block</Text>
+                <Text style={[styles.actionBtnText, { color: palette.breaking }]}>Block Change</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.actionBtn, styles.approveBtn]}
+                style={[
+                  styles.actionBtn,
+                  { backgroundColor: palette.getBg, borderColor: palette.getBorder },
+                ]}
                 onPress={() => completeCardSwipe("approved")}
               >
-                <Text style={styles.btnTextWhite}>✓ Approve</Text>
+                <Text style={[styles.actionBtnText, { color: palette.get }]}>Approve Change</Text>
               </TouchableOpacity>
             </View>
           </View>
         ) : (
           <ScrollView style={styles.summaryList}>
-            <Text style={styles.doneTitle}>Review Complete</Text>
-            <Text style={styles.doneSub}>
+            <Text style={[styles.doneTitle, { color: palette.textPrimary }]}>Review Complete</Text>
+            <Text style={[styles.doneSub, { color: palette.textSecondary }]}>
               Saved {stats.total} persisted decision(s) ({stats.approved} approved, {stats.blocked} blocked).
             </Text>
-            {Object.values(decisions).map((d) => (
-              <View key={d.endpoint} style={styles.decisionRow}>
-                <Text style={styles.decisionEp}>{d.endpoint}</Text>
-                <Text
+
+            {Object.values(decisions).map((d) => {
+              const parsed = parseCardEndpoint(d.endpoint);
+              const mColors = getMethodColors(parsed.method, palette);
+              const approved = d.decision === "approved";
+              return (
+                <View
+                  key={d.endpoint}
                   style={[
-                    styles.decisionTag,
-                    d.decision === "approved" ? styles.approvePill : styles.blockPill,
+                    styles.decisionRow,
+                    { backgroundColor: palette.surface, borderColor: palette.border },
                   ]}
                 >
-                  {d.decision.toUpperCase()}
-                </Text>
-              </View>
-            ))}
-            <TouchableOpacity style={styles.primaryBtn} onPress={handlePostToGithubPr}>
+                  <View style={styles.endpointWrap}>
+                    {Boolean(parsed.method) && (
+                      <View
+                        style={[
+                          styles.methodPill,
+                          { backgroundColor: mColors.bg, borderColor: mColors.border },
+                        ]}
+                      >
+                        <Text style={[styles.methodPillText, { color: mColors.color }]}>
+                          {parsed.method}
+                        </Text>
+                      </View>
+                    )}
+                    <Text style={[styles.decisionEp, { color: palette.textPrimary }]}>
+                      {parsed.path}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.decisionBadge,
+                      {
+                        backgroundColor: approved ? palette.getBg : palette.breakingBg,
+                        borderColor: approved ? palette.getBorder : palette.breakingBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.decisionTagText,
+                        { color: approved ? palette.get : palette.breaking },
+                      ]}
+                    >
+                      {d.decision.toUpperCase()}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+
+            <TouchableOpacity
+              style={[styles.primaryBtn, { backgroundColor: palette.accent, marginTop: 8 }]}
+              onPress={handlePostToGithubPr}
+            >
               <Text style={styles.btnTextWhite}>Post Decisions to GitHub PR</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.resetBtn} onPress={handleResetSession}>
-              <Text style={styles.btnTextWhite}>Restart Review</Text>
+            <TouchableOpacity
+              style={[
+                styles.resetBtn,
+                { backgroundColor: palette.elevated, borderColor: palette.borderStrong },
+              ]}
+              onPress={handleResetSession}
+            >
+              <Text style={[styles.btnTextSecondary, { color: palette.textPrimary }]}>
+                Restart Review
+              </Text>
             </TouchableOpacity>
           </ScrollView>
         )}
@@ -328,48 +653,177 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#f8fafc", paddingHorizontal: 16 },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 12 },
-  title: { fontSize: 19, fontWeight: "700", color: "#0f172a" },
-  subtitle: { fontSize: 12, color: "#64748b", marginTop: 2 },
-  settingsBtn: { backgroundColor: "#e2e8f0", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
-  settingsBtnText: { fontSize: 12, fontWeight: "600", color: "#0f172a" },
-  settingsBox: { backgroundColor: "#fff", padding: 12, borderRadius: 10, borderWidth: 1, borderColor: "#e2e8f0", marginBottom: 10 },
-  label: { fontSize: 11, color: "#475569", marginBottom: 6, fontWeight: "600" },
-  input: { borderWidth: 1, borderColor: "#cbd5e1", borderRadius: 8, padding: 10, fontSize: 16, marginBottom: 10, color: "#0f172a" },
+  root: { flex: 1, paddingHorizontal: 16 },
+  header: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 12,
+    marginBottom: 10,
+    borderBottomWidth: 1,
+    gap: 8,
+  },
+  brandGroup: { flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1 },
+  brandMark: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  brandMarkText: { fontFamily: MONO_FONT, fontSize: 12, fontWeight: "700" },
+  title: { fontSize: 16, fontWeight: "700", letterSpacing: -0.3 },
+  subtitle: { fontSize: 11, fontFamily: MONO_FONT, marginTop: 1 },
+  headerActions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  iconBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    minHeight: 34,
+    justifyContent: "center",
+  },
+  settingsBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    minHeight: 34,
+    justifyContent: "center",
+  },
+  settingsBtnText: { fontSize: 12, fontWeight: "600" },
+  settingsBox: {
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  label: { fontSize: 11.5, marginBottom: 6, fontWeight: "600" },
+  input: {
+    borderWidth: 1,
+    borderRadius: 8,
+    padding: 10,
+    fontSize: 15,
+    fontFamily: MONO_FONT,
+    marginBottom: 10,
+  },
   row: { flexDirection: "row", gap: 8 },
-  primaryBtn: { flex: 1, backgroundColor: "#0d6efd", paddingVertical: 10, borderRadius: 8, alignItems: "center" },
-  secondaryBtn: { flex: 1, backgroundColor: "#e2e8f0", paddingVertical: 10, borderRadius: 8, alignItems: "center" },
-  status: { fontSize: 12, color: "#2563eb", marginBottom: 8 },
-  counterRow: { flexDirection: "row", justifyContent: "space-between", marginBottom: 12 },
-  counterPill: { fontSize: 12, fontWeight: "600", color: "#334155", backgroundColor: "#e2e8f0", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
-  approvePill: { backgroundColor: "#dcfce7", color: "#166534" },
-  blockPill: { backgroundColor: "#fee2e2", color: "#991b1b" },
+  primaryBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  status: { fontSize: 12, fontFamily: MONO_FONT, marginBottom: 10 },
+  counterRow: { flexDirection: "row", justifyContent: "space-between", gap: 6, marginBottom: 14 },
+  counterPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  counterPillText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    fontFamily: MONO_FONT,
+    fontVariant: ["tabular-nums"],
+  },
   deckArea: { flex: 1, justifyContent: "center" },
-  card: { backgroundColor: "#ffffff", borderRadius: 16, padding: 20, borderWidth: 1, borderColor: "#e2e8f0", shadowColor: "#000", shadowOpacity: 0.08, shadowRadius: 12, elevation: 3 },
-  cardTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 8 },
-  endpoint: { fontSize: 16, fontWeight: "700", color: "#0f172a", flexShrink: 1 },
-  sevBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  sevBreaking: { backgroundColor: "#dc3545" },
-  sevSafe: { backgroundColor: "#198754" },
-  sevText: { color: "#fff", fontSize: 11, fontWeight: "700" },
-  impact: { fontSize: 15, color: "#334155", lineHeight: 22, marginBottom: 14 },
-  diffBox: { backgroundColor: "#f8fafc", padding: 12, borderRadius: 10, borderWidth: 1, borderColor: "#e2e8f0" },
-  diffLabel: { fontSize: 11, fontWeight: "700", color: "#64748b" },
-  diffCode: { fontSize: 12, color: "#0f172a", marginTop: 2 },
-  swipeHint: { textAlign: "center", fontSize: 11, color: "#94a3b8", marginTop: 14 },
-  actionRow: { flexDirection: "row", gap: 12, marginTop: 20 },
-  actionBtn: { flex: 1, paddingVertical: 14, borderRadius: 12, alignItems: "center" },
-  blockBtn: { backgroundColor: "#dc3545" },
-  approveBtn: { backgroundColor: "#198754" },
-  btnTextWhite: { color: "#fff", fontWeight: "700", fontSize: 15 },
-  btnTextDark: { color: "#0f172a", fontWeight: "700", fontSize: 13 },
-  summaryList: { flex: 1, paddingTop: 12 },
-  doneTitle: { fontSize: 20, fontWeight: "700", color: "#0f172a" },
-  doneSub: { fontSize: 13, color: "#475569", marginBottom: 14, marginTop: 4 },
-  decisionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: "#fff", padding: 12, borderRadius: 10, borderWidth: 1, borderColor: "#e2e8f0", marginBottom: 8 },
-  decisionEp: { fontWeight: "600", color: "#0f172a", flexShrink: 1 },
-  decisionTag: { fontSize: 11, fontWeight: "700", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  resetBtn: { backgroundColor: "#0f172a", paddingVertical: 14, borderRadius: 10, alignItems: "center", marginTop: 12 },
+  card: {
+    borderRadius: 14,
+    padding: 18,
+    borderWidth: 1,
+    shadowColor: "#000",
+    shadowOpacity: 0.25,
+    shadowRadius: 16,
+    elevation: 4,
+  },
+  cardTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12,
+    gap: 8,
+  },
+  endpointWrap: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 },
+  methodPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  methodPillText: {
+    fontFamily: MONO_FONT,
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 0.5,
+  },
+  endpointPath: { fontFamily: MONO_FONT, fontSize: 14, fontWeight: "700", flexShrink: 1 },
+  sevBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  sevText: { fontFamily: MONO_FONT, fontSize: 10.5, fontWeight: "700" },
+  impact: { fontSize: 14, lineHeight: 21, marginBottom: 14 },
+  diffGroup: { gap: 8 },
+  diffStrip: {
+    padding: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  diffLabel: { fontFamily: MONO_FONT, fontSize: 10, fontWeight: "700", letterSpacing: 0.5 },
+  diffCode: { fontFamily: MONO_FONT, fontSize: 12, marginTop: 3 },
+  swipeHint: { textAlign: "center", fontSize: 11, fontFamily: MONO_FONT, marginTop: 14 },
+  actionRow: { flexDirection: "row", gap: 12, marginTop: 18 },
+  actionBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+  },
+  actionBtnText: { fontWeight: "700", fontSize: 14.5 },
+  btnTextWhite: { color: "#FFFFFF", fontWeight: "700", fontSize: 14 },
+  btnTextSecondary: { fontWeight: "600", fontSize: 14 },
+  summaryList: { flex: 1, paddingTop: 8 },
+  doneTitle: { fontSize: 20, fontWeight: "700", letterSpacing: -0.3 },
+  doneSub: { fontSize: 13, marginBottom: 14, marginTop: 4 },
+  decisionRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    marginBottom: 8,
+    gap: 8,
+  },
+  decisionEp: { fontFamily: MONO_FONT, fontWeight: "600", fontSize: 13, flexShrink: 1 },
+  decisionBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  decisionTagText: { fontFamily: MONO_FONT, fontSize: 10.5, fontWeight: "700" },
+  resetBtn: {
+    paddingVertical: 13,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: "center",
+    marginTop: 10,
+    marginBottom: 24,
+  },
 });
-
