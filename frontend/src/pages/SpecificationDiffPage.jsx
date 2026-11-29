@@ -1,4 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  GitCompareArrows,
+  Info,
+  Play,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import SpecDiffViewer from "../components/diff/SpecDiffViewer.jsx";
 import { SAMPLE_SHOP_V1, SAMPLE_SHOP_V2 } from "../config/sampleSpecs.js";
 import { compareOpenApiSpecs } from "../services/apiClient.js";
@@ -9,9 +20,9 @@ import {
 } from "../utils/diffHelpers.js";
 
 /**
- * Screen 4: Specification Diff Viewer Page (F14 & F15).
- * Enables developers to deterministically compare two OpenAPI 3.0 specs,
- * inspect breaking vs non-breaking changes, filter changes, and view deep diffs.
+ * Screen 4: Specification Diff Viewer Page.
+ * Enables deterministic comparison of two OpenAPI 3.0 specs and
+ * surfaces breaking vs non-breaking changes & AI Review Cards.
  */
 export default function SpecificationDiffPage({
   currentSpec = null,
@@ -31,7 +42,6 @@ export default function SpecificationDiffPage({
   const [searchQuery, setSearchQuery] = useState("");
   const [isClientFallback, setIsClientFallback] = useState(false);
 
-  // Automatically perform initial diff on mount with sample specs
   useEffect(() => {
     handleRunDiff();
   }, []);
@@ -66,7 +76,6 @@ export default function SpecificationDiffPage({
       if (apiRes.ok && apiRes.report) {
         setDiffReport(apiRes.report);
       } else {
-        // Fallback to client-side diff engine
         const fallback = compareSpecsClientSide(bParsed, tParsed);
         setDiffReport(fallback);
         setIsClientFallback(true);
@@ -103,32 +112,25 @@ export default function SpecificationDiffPage({
   );
 
   return (
-    <div className="specification-diff-page pb-5">
-      {/* Page Header */}
-      <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+    <div className="specification-diff-page pb-4">
+      {/* Studio Page Header */}
+      <div className="sc-page-header">
         <div>
-          <div className="d-flex align-items-center gap-2">
-            <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
-              Milestone: Day 8
-            </span>
-            <span className="badge bg-secondary-subtle text-secondary small">
-              F14 &amp; F15
-            </span>
-          </div>
-          <h2 className="h3 fw-bold mb-1 mt-1">Screen 4: Specification Diff Viewer</h2>
-          <p className="text-muted small mb-0">
-            Compare two OpenAPI 3.0 specification documents and detect breaking changes for API consumers.
+          <h1 className="sc-page-title">Specification Diff Viewer</h1>
+          <p className="sc-page-subtitle">
+            Compare two OpenAPI 3.0 documents deterministically and catch breaking changes before deploying to consumers.
           </p>
         </div>
 
-        <div className="d-flex align-items-center gap-2">
+        <div className="d-flex align-items-center gap-2 flex-wrap">
           {onNavigate && (
             <button
               type="button"
               className="btn btn-sm btn-outline-secondary"
               onClick={() => onNavigate("editor")}
             >
-              ← Back to Spec Editor (Screen 3)
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span>Back to Spec Editor</span>
             </button>
           )}
           <button
@@ -137,7 +139,8 @@ export default function SpecificationDiffPage({
             onClick={handleLoadPreset}
             title="Load demo shop specs with deliberate breaking changes"
           >
-            Load Shop API Preset (v1 vs v2)
+            <GitCompareArrows size={14} aria-hidden="true" />
+            <span>Load Shop API Preset (v1 vs v2)</span>
           </button>
         </div>
       </div>
@@ -145,38 +148,50 @@ export default function SpecificationDiffPage({
       {/* Offline Fallback Banner */}
       {isClientFallback && (
         <div className="alert alert-info py-2 px-3 small d-flex align-items-center justify-content-between mb-3">
-          <span>
-            ℹ️ <strong>Client Fallback Engine Active:</strong> Computed diff using in-browser AST comparator.
+          <span className="d-flex align-items-center gap-2">
+            <Info size={14} aria-hidden="true" />
+            <span>
+              <strong>Client Comparator Active:</strong> Computed deterministic diff in-browser.
+            </span>
           </span>
-          <span className="badge bg-info text-dark">Offline Mode</span>
+          <span className="badge bg-info-subtle text-info border border-info-subtle">Local Fallback</span>
         </div>
       )}
 
       {/* Error Alert */}
       {error && (
-        <div className="alert alert-danger py-2 px-3 small d-flex align-items-center justify-content-between mb-3">
-          <span>⚠️ {error}</span>
+        <div className="alert alert-danger py-2 px-3 small d-flex align-items-center justify-content-between mb-3" role="alert">
+          <span className="d-flex align-items-center gap-2">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <span>{error}</span>
+          </span>
           <button
             type="button"
-            className="btn-close btn-close-white"
+            className="btn-close"
+            aria-label="Dismiss error"
             onClick={() => setError(null)}
           />
         </div>
       )}
 
-      {/* Accordion / Drawer for Spec Inputs */}
-      <details className="card shadow-sm border-0 mb-4 bg-light">
-        <summary className="card-header py-2 px-3 bg-white border-0 fw-semibold user-select-none cursor-pointer d-flex justify-content-between align-items-center">
-          <span>⚙️ Specification Inputs (Baseline $S_1$ vs Target $S_2$)</span>
-          <span className="text-muted small">Click to Expand / Edit Specs</span>
+      {/* Collapsible Spec Inputs */}
+      <details className="sc-card mb-4 overflow-hidden">
+        <summary
+          className="px-3 py-2 fw-semibold user-select-none d-flex justify-content-between align-items-center small"
+          style={{ background: "var(--sc-elevated)" }}
+        >
+          <span className="d-inline-flex align-items-center gap-2">
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            <span>Specification Inputs (Baseline S1 vs Target S2)</span>
+          </span>
+          <span className="text-muted">Click to expand &amp; edit JSON</span>
         </summary>
-        <div className="card-body p-3">
+        <div className="p-3 border-top">
           <div className="row g-3">
-            {/* Baseline Spec S1 */}
             <div className="col-12 col-lg-6">
               <div className="d-flex justify-content-between align-items-center mb-1">
-                <label className="form-label fw-bold small text-muted mb-0">
-                  Baseline Spec ($S_1$) — Older Version
+                <label htmlFor="diff-s1-input" className="form-label fw-semibold mb-0">
+                  Baseline Spec (S1) — Older Version
                 </label>
                 {currentSpec && (
                   <button
@@ -184,33 +199,36 @@ export default function SpecificationDiffPage({
                     className="btn btn-link btn-sm p-0 text-decoration-none small"
                     onClick={handleUseCurrentAsBaseline}
                   >
-                    Use Parsed Spec
+                    Use Active Spec
                   </button>
                 )}
               </div>
               <textarea
-                className="form-control font-monospace small bg-white"
+                id="diff-s1-input"
+                className="form-control font-monospace small sc-code-surface"
                 rows={8}
                 value={baselineText}
                 onChange={(e) => setBaselineText(e.target.value)}
                 placeholder="Paste baseline OpenAPI 3.0 JSON here..."
+                spellCheck={false}
               />
             </div>
 
-            {/* Target Spec S2 */}
             <div className="col-12 col-lg-6">
               <div className="d-flex justify-content-between align-items-center mb-1">
-                <label className="form-label fw-bold small text-muted mb-0">
-                  Target Spec ($S_2$) — Newer / Candidate Version
+                <label htmlFor="diff-s2-input" className="form-label fw-semibold mb-0">
+                  Target Spec (S2) — Candidate Version
                 </label>
-                <span className="badge bg-secondary-subtle text-secondary small">JSON</span>
+                <span className="badge bg-secondary border small">JSON</span>
               </div>
               <textarea
-                className="form-control font-monospace small bg-white"
+                id="diff-s2-input"
+                className="form-control font-monospace small sc-code-surface"
                 rows={8}
                 value={targetText}
                 onChange={(e) => setTargetText(e.target.value)}
                 placeholder="Paste target OpenAPI 3.0 JSON here..."
+                spellCheck={false}
               />
             </div>
           </div>
@@ -224,11 +242,14 @@ export default function SpecificationDiffPage({
             >
               {loading ? (
                 <>
-                  <span className="spinner-border spinner-border-sm me-1" role="status" />
-                  Comparing...
+                  <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+                  <span>Comparing...</span>
                 </>
               ) : (
-                "⚡ Re-Run Specification Diff"
+                <>
+                  <Play size={13} aria-hidden="true" />
+                  <span>Re-Run Specification Diff</span>
+                </>
               )}
             </button>
           </div>
@@ -237,146 +258,97 @@ export default function SpecificationDiffPage({
 
       {/* Summary KPI Cards */}
       <div className="row g-3 mb-4">
-        {/* Total Changes */}
         <div className="col-6 col-md-3">
-          <div className="card shadow-sm border-0 h-100">
-            <div className="card-body p-3">
-              <div className="text-muted small fw-semibold text-uppercase">Total Changes</div>
-              <div className="display-6 fw-bold text-dark mt-1">{stats.total}</div>
-              <div className="text-muted small mt-1">across endpoints &amp; params</div>
-            </div>
+          <div className="sc-metric-card">
+            <div className="sc-metric-label">Total Changes</div>
+            <div className="sc-metric-value">{stats.total}</div>
+            <div className="text-muted small mt-1">across endpoints &amp; params</div>
           </div>
         </div>
 
-        {/* Breaking Changes */}
         <div className="col-6 col-md-3">
           <div
-            className={`card shadow-sm h-100 ${
-              stats.breaking > 0 ? "border-danger bg-danger-subtle" : "border-0"
-            }`}
+            className="sc-metric-card"
+            style={stats.breaking > 0 ? { borderColor: "var(--sc-delete-border)" } : undefined}
           >
-            <div className="card-body p-3">
-              <div
-                className={`small fw-bold text-uppercase ${
-                  stats.breaking > 0 ? "text-danger" : "text-muted"
-                }`}
-              >
-                🚨 Breaking Changes
-              </div>
-              <div
-                className={`display-6 fw-bold mt-1 ${
-                  stats.breaking > 0 ? "text-danger" : "text-muted"
-                }`}
-              >
-                {stats.breaking}
-              </div>
-              <div className="small mt-1 text-danger-emphasis">
-                {stats.breaking > 0 ? "Action required: breaks clients" : "Zero breaking changes"}
-              </div>
+            <div className={`sc-metric-label ${stats.breaking > 0 ? "text-danger" : ""}`}>
+              <AlertTriangle size={12} aria-hidden="true" />
+              <span>Breaking Changes</span>
+            </div>
+            <div className={`sc-metric-value ${stats.breaking > 0 ? "text-danger" : ""}`}>
+              {stats.breaking}
+            </div>
+            <div className={`small mt-1 ${stats.breaking > 0 ? "text-danger" : "text-muted"}`}>
+              {stats.breaking > 0 ? "Breaks existing clients" : "Zero breaking changes"}
             </div>
           </div>
         </div>
 
-        {/* Non-Breaking Changes */}
         <div className="col-6 col-md-3">
-          <div className="card shadow-sm border-0 h-100">
-            <div className="card-body p-3">
-              <div className="text-muted small fw-semibold text-uppercase">🟢 Non-Breaking</div>
-              <div className="display-6 fw-bold text-success mt-1">{stats.nonBreaking}</div>
-              <div className="text-muted small mt-1">backwards compatible</div>
+          <div className="sc-metric-card">
+            <div className="sc-metric-label text-success">
+              <CheckCircle2 size={12} aria-hidden="true" />
+              <span>Non-Breaking</span>
             </div>
+            <div className="sc-metric-value text-success">{stats.nonBreaking}</div>
+            <div className="text-muted small mt-1">backwards compatible</div>
           </div>
         </div>
 
-        {/* Change Breakdown */}
         <div className="col-6 col-md-3">
-          <div className="card shadow-sm border-0 h-100">
-            <div className="card-body p-3">
-              <div className="text-muted small fw-semibold text-uppercase">Operation Drift</div>
-              <div className="d-flex align-items-center gap-2 mt-2">
-                <span className="badge bg-success text-white small" title="Added operations">
-                  +{stats.added} Added
-                </span>
-                <span className="badge bg-danger text-white small" title="Removed operations">
-                  -{stats.removed} Removed
-                </span>
-                <span className="badge bg-warning text-dark small" title="Modified operations">
-                  ~{stats.modified} Mod
-                </span>
-              </div>
-              <div className="text-muted small mt-2">v{diffReport?.baseline_version || "1.0"} → v{diffReport?.target_version || "2.0"}</div>
+          <div className="sc-metric-card">
+            <div className="sc-metric-label">Operation Drift</div>
+            <div className="d-flex align-items-center gap-1 flex-wrap mt-2 sc-tabular-nums">
+              <span className="badge badge-method-get" style={{ minWidth: "auto" }}>
+                +{stats.added}
+              </span>
+              <span className="badge badge-method-delete" style={{ minWidth: "auto" }}>
+                -{stats.removed}
+              </span>
+              <span className="badge badge-method-put" style={{ minWidth: "auto" }}>
+                ~{stats.modified}
+              </span>
+            </div>
+            <div className="text-muted small mt-2 font-monospace">
+              v{diffReport?.baseline_version || "1.0"} → v{diffReport?.target_version || "2.0"}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="card shadow-sm border-0 mb-3">
-        <div className="card-body p-2 d-flex flex-wrap align-items-center justify-content-between gap-2">
-          {/* Filter Pills */}
-          <div className="nav nav-pills gap-1">
-            <button
-              type="button"
-              className={`btn btn-sm ${
-                filterType === "all" ? "btn-dark" : "btn-outline-secondary"
-              }`}
-              onClick={() => setFilterType("all")}
-            >
-              All Changes ({stats.total})
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${
-                filterType === "breaking" ? "btn-danger text-white" : "btn-outline-danger"
-              }`}
-              onClick={() => setFilterType("breaking")}
-            >
-              🚨 Breaking ({stats.breaking})
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${
-                filterType === "non_breaking" ? "btn-success text-white" : "btn-outline-success"
-              }`}
-              onClick={() => setFilterType("non_breaking")}
-            >
-              ✓ Non-Breaking ({stats.nonBreaking})
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${
-                filterType === "added" ? "btn-primary text-white" : "btn-outline-primary"
-              }`}
-              onClick={() => setFilterType("added")}
-            >
-              + Added ({stats.added})
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${
-                filterType === "removed" ? "btn-danger text-white" : "btn-outline-danger"
-              }`}
-              onClick={() => setFilterType("removed")}
-            >
-              - Removed ({stats.removed})
-            </button>
-            <button
-              type="button"
-              className={`btn btn-sm ${
-                filterType === "modified" ? "btn-warning text-dark" : "btn-outline-warning"
-              }`}
-              onClick={() => setFilterType("modified")}
-            >
-              ~ Modified ({stats.modified})
-            </button>
+      {/* Filter & Search Bar */}
+      <div className="sc-card p-2 mb-3">
+        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div className="sc-segmented" role="group" aria-label="Filter diff changes">
+            {[
+              { id: "all", label: `All (${stats.total})` },
+              { id: "breaking", label: `Breaking (${stats.breaking})` },
+              { id: "non_breaking", label: `Non-Breaking (${stats.nonBreaking})` },
+              { id: "added", label: `+ Added (${stats.added})` },
+              { id: "removed", label: `- Removed (${stats.removed})` },
+              { id: "modified", label: `~ Modified (${stats.modified})` },
+            ].map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`sc-segmented-btn sc-tabular-nums ${
+                  filterType === item.id ? "active" : ""
+                }`}
+                aria-pressed={filterType === item.id}
+                onClick={() => setFilterType(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
 
-          {/* Search Box */}
           <div className="input-group input-group-sm" style={{ maxWidth: "260px" }}>
-            <span className="input-group-text bg-white border-end-0">🔍</span>
+            <span className="input-group-text" aria-hidden="true">
+              <Search size={13} />
+            </span>
             <input
               type="search"
-              className="form-control border-start-0"
+              className="form-control"
               placeholder="Search path, param, method..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -385,19 +357,19 @@ export default function SpecificationDiffPage({
             {searchQuery && (
               <button
                 type="button"
-                className="btn btn-outline-secondary border-start-0"
+                className="btn btn-outline-secondary"
+                aria-label="Clear diff search"
                 onClick={() => setSearchQuery("")}
               >
-                ✕
+                <X size={13} aria-hidden="true" />
               </button>
             )}
           </div>
         </div>
       </div>
 
-      {/* Main Diff Table */}
+      {/* Main Diff Viewer + Cards */}
       <SpecDiffViewer changes={filteredChanges} />
     </div>
   );
 }
-

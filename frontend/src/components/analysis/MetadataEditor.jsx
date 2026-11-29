@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Check, Lock, Pencil, Sparkles, X } from "lucide-react";
 import { enrichEndpointDocs } from "../../services/apiClient.js";
 import {
   buildOfflineEndpointSuggestion,
@@ -31,6 +32,7 @@ export default function MetadataEditor({
 
   const activeEndpointRef = useRef(endpoint);
   const abortRef = useRef(null);
+  const firstInputRef = useRef(null);
 
   useEffect(() => {
     activeEndpointRef.current = endpoint;
@@ -51,6 +53,7 @@ export default function MetadataEditor({
 
   useEffect(() => {
     if (!isOpen) return undefined;
+    requestAnimationFrame(() => firstInputRef.current?.focus());
     function handleKeyDown(e) {
       if (e.key === "Escape") onClose?.();
     }
@@ -135,41 +138,46 @@ export default function MetadataEditor({
         aria-hidden={!isOpen}
         aria-labelledby="editor-title"
       >
-        <div className="p-3 border-bottom d-flex justify-content-between align-items-center drawer-header-frosted">
-          <div className="d-flex align-items-center gap-2">
-            <span className={`badge ${methodBadgeClass} px-2 py-1`}>
+        <div className="p-3 d-flex justify-content-between align-items-center drawer-header-frosted">
+          <div className="d-flex align-items-center gap-2 min-width-0">
+            <span className={`badge ${methodBadgeClass}`}>
               {(endpoint.method || "").toUpperCase()}
             </span>
-            <h6 id="editor-title" className="mb-0 fw-bold">
+            <h2 id="editor-title" className="h6 mb-0 fw-bold text-truncate">
               Edit Metadata: <code>{endpoint.path}</code>
-            </h6>
+            </h2>
           </div>
           <button
             type="button"
             className="btn-close"
-            aria-label="Close"
+            aria-label="Close metadata editor"
             onClick={onClose}
           />
         </div>
 
         <form onSubmit={handleSubmit} className="p-4 flex-grow-1 overflow-auto d-flex flex-column">
           {/* Security & Integrity Notice */}
-          <div className="alert alert-info py-2 px-3 small mb-3">
-            <strong>🔒 AST Fact Protection:</strong> Route path, HTTP method, and parameter types are
-            extracted directly from source code and locked. You can safely refine documentation metadata below.
+          <div className="alert alert-info py-2 px-3 small mb-3 d-flex align-items-start gap-2">
+            <Lock size={14} className="mt-1 flex-shrink-0 text-primary" aria-hidden="true" />
+            <div>
+              <strong>Path, Method &amp; Types Locked:</strong> AST facts are extracted directly from source code and protected. Refine documentation metadata below.
+            </div>
           </div>
 
-          {error && <div className="alert alert-danger py-2 small mb-3">{error}</div>}
+          {error && <div className="alert alert-danger py-2 small mb-3" role="alert">{error}</div>}
 
           {/* Locked AST Fields (Read Only) */}
-          <div className="row g-2 mb-3 bg-light p-2 rounded small text-muted">
+          <div
+            className="row g-2 mb-3 p-3 rounded border small text-secondary"
+            style={{ background: "var(--sc-elevated)" }}
+          >
             <div className="col-sm-6">
               <span>Path:</span> <code>{endpoint.path}</code>
             </div>
             <div className="col-sm-6">
               <span>Method:</span> <code>{(endpoint.method || "").toUpperCase()}</code>
             </div>
-            <div className="col-sm-6">
+            <div className="col-sm-6 sc-tabular-nums">
               <span>Parameters:</span> {(endpoint.parameters || []).length} declared
             </div>
             <div className="col-sm-6">
@@ -179,27 +187,35 @@ export default function MetadataEditor({
 
           {/* AI Documentation Assistant Trigger */}
           <div className="d-flex justify-content-between align-items-center mb-3">
-            <span className="small text-muted">Need cleaner OpenAPI docs?</span>
+            <span className="small text-secondary">Need cleaner OpenAPI docs?</span>
             <button
               type="button"
               className="btn btn-sm btn-outline-primary"
               onClick={handleAiSuggest}
               disabled={aiLoading}
             >
-              {aiLoading ? "Drafting..." : "✨ AI Suggest Docs"}
+              <Sparkles size={13} aria-hidden="true" />
+              <span>{aiLoading ? "Drafting..." : "AI Suggest Docs"}</span>
             </button>
           </div>
 
           {/* Human-in-the-Loop AI Proposal Review Card */}
           {aiProposal && (
-            <div className="card border-primary mb-3 ai-proposal-card">
-              <div className="card-header bg-primary-subtle py-2 px-3 d-flex justify-content-between align-items-center">
-                <span className="small fw-bold text-primary-emphasis">
-                  ✨ Proposed AI Documentation
+            <div className="card mb-3 ai-proposal-card">
+              <div className="card-header py-2 px-3 d-flex justify-content-between align-items-center gap-2">
+                <span className="small fw-bold text-primary d-inline-flex align-items-center gap-1">
+                  <Sparkles size={13} aria-hidden="true" />
+                  <span>Proposed AI Documentation</span>
                 </span>
-                <span className={`badge ${providerBadge.badgeClass}`}>
-                  {providerBadge.label}
-                </span>
+                <div className="d-flex align-items-center gap-2">
+                  <span className="badge bg-secondary border d-inline-flex align-items-center gap-1" style={{ fontSize: "10px" }}>
+                    <Lock size={10} aria-hidden="true" />
+                    <span>AST Facts Locked</span>
+                  </span>
+                  <span className={`badge ${providerBadge.badgeClass}`}>
+                    {providerBadge.label}
+                  </span>
+                </div>
               </div>
               <div className="card-body p-3 small">
                 <div className="mb-2">
@@ -214,7 +230,7 @@ export default function MetadataEditor({
                   <div className="mb-3">
                     <span className="text-muted fw-semibold">Suggested Tags:</span>{" "}
                     {aiProposal.suggested_tags.map((t) => (
-                      <span key={t} className="badge bg-secondary-subtle text-secondary me-1">
+                      <span key={t} className="badge bg-secondary border me-1">
                         {t}
                       </span>
                     ))}
@@ -226,21 +242,24 @@ export default function MetadataEditor({
                     className="btn btn-success btn-sm"
                     onClick={() => handleAcceptProposal(true)}
                   >
-                    ✓ Accept All
+                    <Check size={13} aria-hidden="true" />
+                    <span>Accept</span>
                   </button>
                   <button
                     type="button"
                     className="btn btn-outline-primary btn-sm"
                     onClick={() => handleAcceptProposal(false)}
                   >
-                    ✏️ Apply &amp; Edit Docs Only
+                    <Pencil size={13} aria-hidden="true" />
+                    <span>Apply &amp; Edit</span>
                   </button>
                   <button
                     type="button"
                     className="btn btn-outline-secondary btn-sm"
                     onClick={() => setAiProposal(null)}
                   >
-                    ✕ Reject
+                    <X size={13} aria-hidden="true" />
+                    <span>Reject</span>
                   </button>
                 </div>
               </div>
@@ -249,10 +268,12 @@ export default function MetadataEditor({
 
           {/* Field: Operation ID */}
           <div className="mb-3">
-            <label className="form-label small fw-bold">
+            <label htmlFor="meta-op-id" className="form-label fw-semibold">
               Operation ID <span className="text-danger">*</span>
             </label>
             <input
+              ref={firstInputRef}
+              id="meta-op-id"
               type="text"
               className="form-control form-control-sm font-monospace"
               value={operationId}
@@ -270,8 +291,9 @@ export default function MetadataEditor({
 
           {/* Field: Summary */}
           <div className="mb-3">
-            <label className="form-label small fw-bold">Summary</label>
+            <label htmlFor="meta-summary" className="form-label fw-semibold">Summary</label>
             <input
+              id="meta-summary"
               type="text"
               className="form-control form-control-sm"
               value={summary}
@@ -279,14 +301,17 @@ export default function MetadataEditor({
               placeholder="e.g. Fetch user by primary key"
             />
             <div className="form-text small">
-              Short one-line synopsis shown in Swagger UI overview.
+              Short one-line synopsis shown in Scalar &amp; Swagger UI overviews.
             </div>
           </div>
 
           {/* Field: Description */}
           <div className="mb-3">
-            <label className="form-label small fw-bold">Description / Markdown</label>
+            <label htmlFor="meta-description" className="form-label fw-semibold">
+              Description / Markdown
+            </label>
             <textarea
+              id="meta-description"
               className="form-control form-control-sm"
               rows={4}
               value={description}
@@ -297,8 +322,11 @@ export default function MetadataEditor({
 
           {/* Field: Tags */}
           <div className="mb-4">
-            <label className="form-label small fw-bold">Tags (comma-separated)</label>
+            <label htmlFor="meta-tags" className="form-label fw-semibold">
+              Tags (comma-separated)
+            </label>
             <input
+              id="meta-tags"
               type="text"
               className="form-control form-control-sm"
               value={tagsStr}
@@ -306,7 +334,7 @@ export default function MetadataEditor({
               placeholder="e.g. items, inventory, public"
             />
             <div className="form-text small">
-              Groups endpoints logically into Swagger UI sections.
+              Groups endpoints logically into reference sections.
             </div>
           </div>
 

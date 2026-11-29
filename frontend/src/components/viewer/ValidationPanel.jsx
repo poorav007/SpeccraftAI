@@ -1,4 +1,5 @@
 import React from "react";
+import { AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 
 /**
  * ValidationPanel component displaying real-time OpenAPI 3.0 validation report.
@@ -25,7 +26,7 @@ export default function ValidationPanel({
         {onRevalidate && (
           <button
             type="button"
-            className="btn btn-sm btn-outline-secondary py-0"
+            className="btn btn-sm btn-outline-secondary py-1 px-2"
             onClick={onRevalidate}
           >
             Run Validator
@@ -47,41 +48,46 @@ export default function ValidationPanel({
         role="alert"
       >
         <div className="d-flex align-items-center gap-2">
-          <span className="fs-5">{is_valid ? "✓" : "⚠️"}</span>
+          {is_valid ? (
+            <CheckCircle2 size={16} className="flex-shrink-0 text-success" aria-hidden="true" />
+          ) : (
+            <AlertTriangle size={16} className="flex-shrink-0 text-danger" aria-hidden="true" />
+          )}
           <div>
             <strong className="d-block small">
               {is_valid
                 ? "OpenAPI 3.0.3 Validated — 0 Errors Detected"
                 : `Schema Validation Failed (${errors.length} error${errors.length === 1 ? "" : "s"})`}
             </strong>
-            <span className="text-muted" style={{ fontSize: "11px" }}>
+            <span className="text-secondary" style={{ fontSize: "11.5px" }}>
               {is_valid
-                ? `Specification complies with OpenAPI 3.0.3 standard and internal $ref references resolve correctly.`
-                : `Review the errors below to correct invalid constructs or missing parameters.`}
+                ? "Specification complies with OpenAPI 3.0.3 standard and internal $ref references resolve correctly."
+                : "Review the errors below to correct invalid constructs or missing parameters."}
             </span>
           </div>
         </div>
 
         {/* Stats Pills */}
-        <div className="d-flex align-items-center gap-2 small">
+        <div className="d-flex align-items-center gap-2 small flex-wrap sc-tabular-nums">
           {stats.operations_count !== undefined && (
-            <span className="badge bg-light text-dark border">
+            <span className="badge bg-secondary border">
               {stats.operations_count} operation{stats.operations_count === 1 ? "" : "s"}
             </span>
           )}
           {stats.schemas_count !== undefined && (
-            <span className="badge bg-light text-dark border">
+            <span className="badge bg-secondary border">
               {stats.schemas_count} schema{stats.schemas_count === 1 ? "" : "s"}
             </span>
           )}
           {onRevalidate && (
             <button
               type="button"
-              className="btn btn-sm btn-light border py-0 px-2 small text-secondary"
+              className="btn btn-sm btn-outline-secondary py-1 px-2 small"
               onClick={onRevalidate}
               title="Re-run validation"
             >
-              🔄 Revalidate
+              <RefreshCw size={12} aria-hidden="true" />
+              <span>Revalidate</span>
             </button>
           )}
         </div>
@@ -89,14 +95,14 @@ export default function ValidationPanel({
 
       {/* Error Details Table */}
       {!is_valid && errors.length > 0 && (
-        <div className="border rounded bg-white p-2 small mb-2 shadow-sm">
+        <div className="sc-card p-2 small mb-2 overflow-hidden">
           <div className="table-responsive">
             <table className="table table-sm table-hover align-middle mb-0">
               <thead className="table-light">
                 <tr>
-                  <th style={{ width: "160px" }}>Error Code</th>
-                  <th>Message</th>
-                  <th>Location / Path</th>
+                  <th scope="col" style={{ width: "160px" }}>Error Code</th>
+                  <th scope="col">Message</th>
+                  <th scope="col">Location / Path</th>
                 </tr>
               </thead>
               <tbody>
@@ -135,4 +141,3 @@ export default function ValidationPanel({
     </div>
   );
 }
-

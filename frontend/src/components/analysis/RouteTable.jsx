@@ -1,5 +1,14 @@
 import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  Pencil,
+  Search,
+  X,
+} from "lucide-react";
+import {
   computeMethodStats,
   extractAllTags,
   filterEndpoints,
@@ -7,7 +16,7 @@ import {
 } from "../../utils/routeHelpers.js";
 
 /**
- * Interactive Route Table component with method badges, live search,
+ * Interactive Route Table component with Scalar-style method pills, live search,
  * tag filters, parameter inspection, and metadata editing triggers.
  */
 export default function RouteTable({
@@ -21,11 +30,9 @@ export default function RouteTable({
   const [selectedTag, setSelectedTag] = useState("ALL");
   const [hasWarningsOnly, setHasWarningsOnly] = useState(false);
 
-  // Compute stats and tags dynamically from current endpoints
   const methodStats = useMemo(() => computeMethodStats(endpoints), [endpoints]);
   const allTags = useMemo(() => extractAllTags(endpoints), [endpoints]);
 
-  // Compute total warnings across all endpoints
   const totalWarnings = useMemo(
     () =>
       endpoints.reduce(
@@ -35,7 +42,6 @@ export default function RouteTable({
     [endpoints]
   );
 
-  // Filtered endpoints based on current controls
   const filtered = useMemo(
     () =>
       filterEndpoints(endpoints, {
@@ -54,7 +60,6 @@ export default function RouteTable({
     setHasWarningsOnly(false);
   }
 
-  // Helper to render path with highlighted parameters e.g. /items/{item_id}
   function renderPath(path = "") {
     const parts = path.split(/(\{[^}]+\})/g);
     return parts.map((part, i) => {
@@ -71,35 +76,35 @@ export default function RouteTable({
 
   if (endpoints.length === 0) {
     return (
-      <div className="card text-center p-5 border-dashed">
-        <div className="card-body">
-          <div className="display-6 mb-3">🔍</div>
-          <h5 className="card-title fw-bold">No Extracted Routes Yet</h5>
-          <p className="card-text text-muted mb-4">
-            Upload a FastAPI project (.zip) or paste a code snippet in Screen 1 to extract
-            API routes, schemas, and diagnostics.
-          </p>
-          {onNavigateToImport && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={onNavigateToImport}
-            >
-              Go to Codebase Importer (Screen 1) →
-            </button>
-          )}
+      <div className="sc-card sc-dropzone text-center p-5">
+        <div className="mb-3 text-muted" aria-hidden="true">
+          <Search size={32} strokeWidth={1.5} />
         </div>
+        <h2 className="h5 fw-bold mb-2">No Extracted Routes Yet</h2>
+        <p className="text-secondary small mx-auto mb-4" style={{ maxWidth: "440px" }}>
+          Connect a GitHub repository, upload a project archive, or paste a route snippet in Codebase Import to extract routes, schemas, and diagnostics.
+        </p>
+        {onNavigateToImport && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={onNavigateToImport}
+          >
+            <span>Go to Codebase Import</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </button>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="card shadow-sm border-0">
+    <div className="sc-card overflow-hidden">
       {/* Controls Bar */}
-      <div className="card-header bg-white border-bottom p-3">
+      <div className="p-3 border-bottom" style={{ background: "var(--sc-elevated)" }}>
         <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
-          {/* Method Filter Buttons */}
-          <div className="btn-group btn-group-sm flex-wrap" role="group" aria-label="Method filter">
+          {/* Method Filter Segmented Group */}
+          <div className="sc-segmented" role="group" aria-label="Filter routes by HTTP method">
             {["ALL", "GET", "POST", "PUT", "DELETE", "PATCH"].map((m) => {
               const count = methodStats[m] || 0;
               const isActive = selectedMethod === m;
@@ -107,12 +112,19 @@ export default function RouteTable({
                 <button
                   key={m}
                   type="button"
-                  className={`btn ${
-                    isActive ? "btn-dark fw-bold" : "btn-outline-secondary"
-                  }`}
+                  className={`sc-segmented-btn ${isActive ? "active" : ""}`}
+                  aria-pressed={isActive}
                   onClick={() => setSelectedMethod(m)}
                 >
-                  {m} <span className="badge bg-light text-dark ms-1">{count}</span>
+                  <span className="font-monospace" style={{ fontSize: "11px" }}>
+                    {m}
+                  </span>
+                  <span
+                    className="badge bg-secondary border sc-tabular-nums"
+                    style={{ fontSize: "10px" }}
+                  >
+                    {count}
+                  </span>
                 </button>
               );
             })}
@@ -120,7 +132,7 @@ export default function RouteTable({
 
           {/* Quick Warning Filter */}
           {totalWarnings > 0 && (
-            <div className="form-check form-switch mb-0 small">
+            <div className="form-check form-switch mb-0 small d-flex align-items-center gap-2">
               <input
                 className="form-check-input"
                 type="checkbox"
@@ -128,8 +140,12 @@ export default function RouteTable({
                 checked={hasWarningsOnly}
                 onChange={(e) => setHasWarningsOnly(e.target.checked)}
               />
-              <label className="form-check-label fw-semibold text-warning-emphasis" htmlFor="warningFilterToggle">
-                ⚠️ Warnings only ({totalWarnings})
+              <label
+                className="form-check-label fw-semibold text-warning d-inline-flex align-items-center gap-1"
+                htmlFor="warningFilterToggle"
+              >
+                <AlertTriangle size={13} aria-hidden="true" />
+                <span>Warnings only ({totalWarnings})</span>
               </label>
             </div>
           )}
@@ -138,9 +154,15 @@ export default function RouteTable({
         {/* Search & Tag Filter Inputs */}
         <div className="row g-2 align-items-center">
           <div className="col-12 col-md-7 col-lg-8">
+            <label htmlFor="route-search-input" className="visually-hidden">
+              Search routes by path, operation ID, summary, or tags
+            </label>
             <div className="input-group input-group-sm">
-              <span className="input-group-text bg-light">🔎</span>
+              <span className="input-group-text" aria-hidden="true">
+                <Search size={13} />
+              </span>
               <input
+                id="route-search-input"
                 type="text"
                 className="form-control"
                 placeholder="Search by path, operation ID, summary, or tags..."
@@ -151,9 +173,10 @@ export default function RouteTable({
                 <button
                   type="button"
                   className="btn btn-outline-secondary"
+                  aria-label="Clear route search"
                   onClick={() => setSearch("")}
                 >
-                  ✕
+                  <X size={13} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -178,7 +201,7 @@ export default function RouteTable({
       </div>
 
       {/* Results Header Count */}
-      <div className="bg-light px-3 py-2 border-bottom d-flex justify-content-between align-items-center small text-muted">
+      <div className="px-3 py-2 border-bottom d-flex justify-content-between align-items-center small text-muted sc-tabular-nums">
         <span>
           Showing <strong>{filtered.length}</strong> of <strong>{endpoints.length}</strong> route(s)
         </span>
@@ -195,24 +218,24 @@ export default function RouteTable({
 
       {/* Table Body */}
       {filtered.length === 0 ? (
-        <div className="card-body text-center py-5">
-          <p className="text-muted mb-2">No endpoints match the active filters.</p>
+        <div className="p-5 text-center">
+          <p className="text-muted mb-3">No endpoints match the active filters.</p>
           <button type="button" className="btn btn-sm btn-outline-secondary" onClick={resetFilters}>
             Reset Filters
           </button>
         </div>
       ) : (
-        <div className="table-responsive">
+        <div className="table-responsive" tabIndex={0} role="region" aria-label="Extracted API routes table">
           <table className="table table-hover align-middle mb-0">
-            <thead className="table-light small text-uppercase text-secondary">
+            <thead className="table-light">
               <tr>
-                <th style={{ width: "90px" }}>Method</th>
-                <th>Route Path</th>
-                <th>Operation ID</th>
-                <th>Tags</th>
-                <th style={{ width: "100px" }}>Params</th>
-                <th style={{ width: "90px" }}>Status</th>
-                <th style={{ width: "130px" }} className="text-end">
+                <th scope="col" style={{ width: "92px" }}>Method</th>
+                <th scope="col">Route Path</th>
+                <th scope="col">Operation ID</th>
+                <th scope="col">Tags</th>
+                <th scope="col" style={{ width: "105px" }}>Params</th>
+                <th scope="col" style={{ width: "115px" }}>Status</th>
+                <th scope="col" style={{ width: "110px" }} className="text-end">
                   Actions
                 </th>
               </tr>
@@ -226,14 +249,16 @@ export default function RouteTable({
                 return (
                   <tr key={`${ep.path}-${ep.method}-${idx}`} className="route-row">
                     <td>
-                      <span className={`badge ${methodBadge} px-2 py-1`}>
+                      <span className={`badge ${methodBadge}`}>
                         {(ep.method || "").toUpperCase()}
                       </span>
                     </td>
                     <td>
-                      <code className="text-dark fw-semibold">{renderPath(ep.path)}</code>
+                      <code className="fw-semibold" style={{ background: "transparent", padding: 0 }}>
+                        {renderPath(ep.path)}
+                      </code>
                       {ep.summary && (
-                        <div className="small text-muted text-truncate" style={{ maxWidth: "340px" }}>
+                        <div className="small text-secondary text-truncate mt-1" style={{ maxWidth: "340px" }}>
                           {ep.summary}
                         </div>
                       )}
@@ -244,7 +269,7 @@ export default function RouteTable({
                     <td>
                       {(ep.tags || []).length > 0 ? (
                         ep.tags.map((t) => (
-                          <span key={t} className="badge bg-secondary me-1 small">
+                          <span key={t} className="badge bg-secondary border me-1 small">
                             {t}
                           </span>
                         ))
@@ -255,9 +280,9 @@ export default function RouteTable({
                     <td>
                       <button
                         type="button"
-                        className="btn btn-sm btn-light border py-0 px-2 small"
+                        className="btn btn-sm btn-outline-secondary py-1 px-2 small sc-tabular-nums"
                         onClick={() => onInspectEndpoint?.(ep)}
-                        title="View parameters"
+                        title="View parameters and schema"
                       >
                         {paramCount} {paramCount === 1 ? "param" : "params"}
                       </button>
@@ -265,34 +290,38 @@ export default function RouteTable({
                     <td>
                       {hasWarnings ? (
                         <span
-                          className="badge bg-warning text-dark"
+                          className="badge bg-warning-subtle text-warning border border-warning-subtle d-inline-flex align-items-center gap-1"
                           title={ep.warnings.map((w) => w.code).join(", ")}
                         >
-                          ⚠️ {ep.warnings[0]?.code || "Warn"}
+                          <AlertTriangle size={11} aria-hidden="true" />
+                          <span>{ep.warnings[0]?.code || "Warn"}</span>
                         </span>
                       ) : (
-                        <span className="badge bg-success-subtle text-success border border-success-subtle">
-                          ✓ AST Valid
+                        <span className="badge bg-success-subtle text-success border border-success-subtle d-inline-flex align-items-center gap-1">
+                          <CheckCircle2 size={11} aria-hidden="true" />
+                          <span>AST Valid</span>
                         </span>
                       )}
                     </td>
                     <td className="text-end">
-                      <div className="btn-group btn-group-sm">
+                      <div className="d-inline-flex gap-1">
                         <button
                           type="button"
-                          className="btn btn-outline-secondary"
+                          className="btn btn-sm btn-outline-secondary"
                           onClick={() => onInspectEndpoint?.(ep)}
+                          aria-label={`Inspect ${(ep.method || "").toUpperCase()} ${ep.path}`}
                           title="Inspect full details"
                         >
-                          🔍
+                          <Eye size={13} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
-                          className="btn btn-outline-primary"
+                          className="btn btn-sm btn-outline-primary"
                           onClick={() => onEditEndpoint?.(ep)}
+                          aria-label={`Edit metadata for ${(ep.method || "").toUpperCase()} ${ep.path}`}
                           title="Edit metadata"
                         >
-                          ✏️
+                          <Pencil size={13} aria-hidden="true" />
                         </button>
                       </div>
                     </td>
@@ -306,4 +335,3 @@ export default function RouteTable({
     </div>
   );
 }
-

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { AlertTriangle, Lightbulb, Pencil, Sparkles } from "lucide-react";
 import { explainSchemaField } from "../../services/apiClient.js";
 import {
   buildOfflineFieldExplanation,
@@ -25,6 +26,7 @@ export default function ParameterInspector({
 
   const activeEndpointRef = useRef(endpoint);
   const abortRef = useRef(null);
+  const editButtonRef = useRef(null);
 
   useEffect(() => {
     activeEndpointRef.current = endpoint;
@@ -36,6 +38,7 @@ export default function ParameterInspector({
 
   useEffect(() => {
     if (!isOpen) return undefined;
+    requestAnimationFrame(() => editButtonRef.current?.focus());
     function handleKeyDown(e) {
       if (e.key === "Escape") onClose?.();
     }
@@ -78,14 +81,11 @@ export default function ParameterInspector({
   const methodUpper = (endpoint.method || "").toUpperCase();
   const methodBadgeClass = getMethodBadgeClass(endpoint.method);
 
-  // Lookup schema definitions if available
   const requestSchemaRef = endpoint.request_body?.schema_ref;
   const requestSchemaObj = requestSchemaRef ? schemas[requestSchemaRef] : null;
 
   const responses = endpoint.responses || {};
   const responseEntries = Object.entries(responses);
-
-  // Extract warning items
   const warnings = endpoint.warnings || [];
 
   return (
@@ -104,25 +104,29 @@ export default function ParameterInspector({
         aria-hidden={!isOpen}
       >
         {/* Drawer Header */}
-        <div className="p-3 border-bottom d-flex justify-content-between align-items-center drawer-header-frosted">
-          <div className="d-flex align-items-center gap-2">
-            <span className={`badge ${methodBadgeClass} px-2 py-1`}>
+        <div className="p-3 d-flex justify-content-between align-items-center drawer-header-frosted gap-2">
+          <div className="d-flex align-items-center gap-2 min-width-0">
+            <span className={`badge ${methodBadgeClass}`}>
               {methodUpper}
             </span>
-            <code id="inspector-title" className="h6 mb-0 text-dark fw-bold">{endpoint.path}</code>
+            <code id="inspector-title" className="h6 mb-0 fw-bold text-truncate">
+              {endpoint.path}
+            </code>
           </div>
-          <div className="d-flex align-items-center gap-2">
+          <div className="d-flex align-items-center gap-2 flex-shrink-0">
             <button
+              ref={editButtonRef}
               type="button"
               className="btn btn-sm btn-outline-primary"
               onClick={() => onEdit?.(endpoint)}
             >
-              ✏️ Edit Metadata
+              <Pencil size={13} aria-hidden="true" />
+              <span>Edit Metadata</span>
             </button>
             <button
               type="button"
               className="btn-close"
-              aria-label="Close"
+              aria-label="Close parameter inspector"
               onClick={onClose}
             />
           </div>
@@ -131,58 +135,60 @@ export default function ParameterInspector({
         {/* Drawer Content */}
         <div className="p-4 flex-grow-1 overflow-auto">
           {/* Overview Card */}
-          <div className="card mb-3 border-0 bg-light">
-            <div className="card-body py-2 px-3 small">
-              <div className="row g-2">
-                <div className="col-sm-6">
-                  <span className="text-muted">Operation ID:</span>{" "}
-                  <code>{endpoint.operation_id || "—"}</code>
-                </div>
-                <div className="col-sm-6">
-                  <span className="text-muted">Source:</span>{" "}
-                  <code>
-                    {endpoint.source_file || "inline"}
-                    {endpoint.line_number ? `:${endpoint.line_number}` : ""}
-                  </code>
-                </div>
-                <div className="col-12">
-                  <span className="text-muted">Tags:</span>{" "}
-                  {(endpoint.tags || []).length > 0 ? (
-                    endpoint.tags.map((t) => (
-                      <span key={t} className="badge bg-secondary me-1">
-                        {t}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="text-muted fst-italic">None</span>
-                  )}
-                </div>
-                {endpoint.summary && (
-                  <div className="col-12">
-                    <span className="text-muted">Summary:</span> {endpoint.summary}
-                  </div>
-                )}
-                {endpoint.description && (
-                  <div className="col-12">
-                    <span className="text-muted">Description:</span> {endpoint.description}
-                  </div>
+          <div className="sc-card mb-4 p-3 small" style={{ background: "var(--sc-elevated)" }}>
+            <div className="row g-2">
+              <div className="col-sm-6">
+                <span className="text-muted">Operation ID:</span>{" "}
+                <code>{endpoint.operation_id || "—"}</code>
+              </div>
+              <div className="col-sm-6">
+                <span className="text-muted">Source:</span>{" "}
+                <code className="sc-tabular-nums">
+                  {endpoint.source_file || "inline"}
+                  {endpoint.line_number ? `:${endpoint.line_number}` : ""}
+                </code>
+              </div>
+              <div className="col-12">
+                <span className="text-muted">Tags:</span>{" "}
+                {(endpoint.tags || []).length > 0 ? (
+                  endpoint.tags.map((t) => (
+                    <span key={t} className="badge bg-secondary border me-1">
+                      {t}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-muted fst-italic">None</span>
                 )}
               </div>
+              {endpoint.summary && (
+                <div className="col-12">
+                  <span className="text-muted">Summary:</span> {endpoint.summary}
+                </div>
+              )}
+              {endpoint.description && (
+                <div className="col-12">
+                  <span className="text-muted">Description:</span> {endpoint.description}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Section: Warnings / Diagnostics */}
           {warnings.length > 0 && (
             <div className="alert alert-warning mb-4" role="alert">
-              <h6 className="alert-heading fw-bold mb-2">
-                ⚠️ Parser Diagnostics ({warnings.length})
-              </h6>
+              <h3 className="h6 fw-bold mb-2 d-flex align-items-center gap-2">
+                <AlertTriangle size={15} aria-hidden="true" />
+                <span>Parser Diagnostics ({warnings.length})</span>
+              </h3>
               <ul className="mb-0 ps-3 small">
                 {warnings.map((w, idx) => (
                   <li key={idx} className="mb-1">
                     <strong>{w.code || "SC-W001"}</strong>: {w.message}
                     {w.suggestion && (
-                      <div className="text-muted fst-italic">💡 Suggestion: {w.suggestion}</div>
+                      <div className="text-secondary mt-1 d-flex align-items-center gap-1">
+                        <Lightbulb size={12} aria-hidden="true" />
+                        <span>Suggestion: {w.suggestion}</span>
+                      </div>
                     )}
                   </li>
                 ))}
@@ -194,10 +200,11 @@ export default function ParameterInspector({
           {fieldExplanation && (() => {
             const badge = getProviderBadge(fieldExplanation.provider);
             return (
-              <div className="card border-info mb-4 ai-proposal-card" role="status">
-                <div className="card-header bg-info-subtle py-2 px-3 d-flex justify-content-between align-items-center">
-                  <span className="small fw-bold text-info-emphasis">
-                    ✨ Field Explanation: <code>{fieldExplanation.field_name}</code>
+              <div className="card mb-4 ai-proposal-card" role="status">
+                <div className="card-header py-2 px-3 d-flex justify-content-between align-items-center">
+                  <span className="small fw-bold text-primary d-inline-flex align-items-center gap-1">
+                    <Sparkles size={13} aria-hidden="true" />
+                    <span>Field Explanation: <code>{fieldExplanation.field_name}</code></span>
                   </span>
                   <div className="d-flex align-items-center gap-2">
                     <span className={`badge ${badge.badgeClass}`}>{badge.label}</span>
@@ -211,7 +218,7 @@ export default function ParameterInspector({
                 </div>
                 <div className="card-body py-2 px-3 small">
                   <p className="mb-1">{fieldExplanation.explanation}</p>
-                  <div className="text-muted">
+                  <div className="text-secondary">
                     Example: <code>{JSON.stringify(fieldExplanation.example)}</code>
                   </div>
                 </div>
@@ -221,24 +228,24 @@ export default function ParameterInspector({
 
           {/* Section: Parameters */}
           <div className="mb-4">
-            <h6 className="fw-bold mb-2 text-primary">
+            <h3 className="h6 fw-bold mb-2 text-primary sc-tabular-nums">
               Parameters ({(endpoint.parameters || []).length})
-            </h6>
+            </h3>
             {(endpoint.parameters || []).length === 0 ? (
               <p className="text-muted small fst-italic mb-0">
                 No path, query, or header parameters declared for this route.
               </p>
             ) : (
-              <div className="table-responsive">
-                <table className="table table-sm table-bordered align-middle mb-0">
-                  <thead className="table-light small">
+              <div className="table-responsive sc-card overflow-hidden">
+                <table className="table table-sm align-middle mb-0">
+                  <thead className="table-light">
                     <tr>
-                      <th>Name</th>
-                      <th>In</th>
-                      <th>Type</th>
-                      <th>Required</th>
-                      <th>Default</th>
-                      <th className="text-end">AI</th>
+                      <th scope="col">Name</th>
+                      <th scope="col">In</th>
+                      <th scope="col">Type</th>
+                      <th scope="col">Required</th>
+                      <th scope="col">Default</th>
+                      <th scope="col" className="text-end">AI</th>
                     </tr>
                   </thead>
                   <tbody className="small">
@@ -248,15 +255,7 @@ export default function ParameterInspector({
                           <code>{p.name}</code>
                         </td>
                         <td>
-                          <span
-                            className={`badge ${
-                              p.location === "path"
-                                ? "bg-info text-dark"
-                                : p.location === "query"
-                                ? "bg-light text-dark border"
-                                : "bg-secondary"
-                            }`}
-                          >
+                          <span className="badge bg-info-subtle text-info border border-info-subtle">
                             {p.location || "query"}
                           </span>
                         </td>
@@ -265,7 +264,9 @@ export default function ParameterInspector({
                         </td>
                         <td>
                           {p.required ? (
-                            <span className="badge bg-danger">required</span>
+                            <span className="badge bg-danger-subtle text-danger border border-danger-subtle">
+                              required
+                            </span>
                           ) : (
                             <span className="text-muted">optional</span>
                           )}
@@ -280,7 +281,7 @@ export default function ParameterInspector({
                         <td className="text-end">
                           <button
                             type="button"
-                            className="btn btn-outline-primary btn-sm py-0 px-1"
+                            className="btn btn-outline-primary btn-sm py-1 px-2"
                             disabled={explainingKey === p.name}
                             onClick={() =>
                               handleExplainField({
@@ -293,7 +294,11 @@ export default function ParameterInspector({
                             }
                             aria-label={`Explain parameter ${p.name}`}
                           >
-                            {explainingKey === p.name ? "..." : "✨"}
+                            {explainingKey === p.name ? (
+                              "..."
+                            ) : (
+                              <Sparkles size={12} aria-hidden="true" />
+                            )}
                           </button>
                         </td>
                       </tr>
@@ -306,14 +311,14 @@ export default function ParameterInspector({
 
           {/* Section: Request Body */}
           <div className="mb-4">
-            <h6 className="fw-bold mb-2 text-primary">Request Body</h6>
+            <h3 className="h6 fw-bold mb-2 text-primary">Request Body</h3>
             {!endpoint.request_body ? (
               <p className="text-muted small fst-italic mb-0">
                 No request body expected (safe method or no payload).
               </p>
             ) : (
-              <div className="border rounded p-3 bg-white">
-                <div className="d-flex justify-content-between mb-2 small">
+              <div className="sc-card p-3">
+                <div className="d-flex justify-content-between flex-wrap gap-2 mb-2 small">
                   <span>
                     <strong>Content-Type:</strong>{" "}
                     <code>{endpoint.request_body.content_type || "application/json"}</code>
@@ -326,16 +331,15 @@ export default function ParameterInspector({
                   </span>
                 </div>
 
-                {/* Show schema fields if known */}
                 {requestSchemaObj && requestSchemaObj.properties && (
                   <div className="table-responsive mt-2">
                     <table className="table table-sm table-striped mb-0 small">
                       <thead>
                         <tr>
-                          <th>Property</th>
-                          <th>Type</th>
-                          <th>Required</th>
-                          <th className="text-end">AI</th>
+                          <th scope="col">Property</th>
+                          <th scope="col">Type</th>
+                          <th scope="col">Required</th>
+                          <th scope="col" className="text-end">AI</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -349,7 +353,9 @@ export default function ParameterInspector({
                             </td>
                             <td>
                               {(requestSchemaObj.required || []).includes(field) ? (
-                                <span className="badge bg-danger">yes</span>
+                                <span className="badge bg-danger-subtle text-danger border border-danger-subtle">
+                                  yes
+                                </span>
                               ) : (
                                 <span className="text-muted">no</span>
                               )}
@@ -357,7 +363,7 @@ export default function ParameterInspector({
                             <td className="text-end">
                               <button
                                 type="button"
-                                className="btn btn-outline-primary btn-sm py-0 px-1"
+                                className="btn btn-outline-primary btn-sm py-1 px-2"
                                 disabled={explainingKey === field}
                                 onClick={() =>
                                   handleExplainField({
@@ -370,7 +376,11 @@ export default function ParameterInspector({
                                 }
                                 aria-label={`Explain field ${field}`}
                               >
-                                {explainingKey === field ? "..." : "✨"}
+                                {explainingKey === field ? (
+                                  "..."
+                                ) : (
+                                  <Sparkles size={12} aria-hidden="true" />
+                                )}
                               </button>
                             </td>
                           </tr>
@@ -385,25 +395,25 @@ export default function ParameterInspector({
 
           {/* Section: Responses */}
           <div className="mb-4">
-            <h6 className="fw-bold mb-2 text-primary">
+            <h3 className="h6 fw-bold mb-2 text-primary sc-tabular-nums">
               Responses ({responseEntries.length})
-            </h6>
+            </h3>
             {responseEntries.length === 0 ? (
-              <div className="border rounded p-2 small text-muted">
+              <div className="sc-card p-3 small text-muted">
                 <code>200 OK</code> (Default success response)
               </div>
             ) : (
               <div className="d-flex flex-column gap-2">
                 {responseEntries.map(([code, resp]) => (
-                  <div key={code} className="border rounded p-3 bg-white">
+                  <div key={code} className="sc-card p-3">
                     <div className="d-flex justify-content-between align-items-center mb-1">
                       <span
                         className={`badge ${
                           code.startsWith("2")
-                            ? "bg-success"
+                            ? "badge-method-get"
                             : code.startsWith("4")
-                            ? "bg-warning text-dark"
-                            : "bg-danger"
+                            ? "badge-method-put"
+                            : "badge-method-delete"
                         }`}
                       >
                         {code}
@@ -415,7 +425,7 @@ export default function ParameterInspector({
                         </span>
                       )}
                     </div>
-                    <p className="small text-muted mb-0">
+                    <p className="small text-secondary mb-0">
                       {resp.description || "Successful Response"}
                     </p>
                   </div>
@@ -426,7 +436,7 @@ export default function ParameterInspector({
         </div>
 
         {/* Drawer Footer */}
-        <div className="p-3 border-top bg-light text-end">
+        <div className="p-3 border-top text-end" style={{ background: "var(--sc-elevated)" }}>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
             Close
           </button>
@@ -435,4 +445,3 @@ export default function ParameterInspector({
     </div>
   );
 }
-

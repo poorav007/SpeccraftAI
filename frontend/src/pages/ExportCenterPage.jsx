@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { ArrowLeft, CheckCircle2, Sparkles } from "lucide-react";
 import ExportControls from "../components/export/ExportControls.jsx";
 import { SAMPLE_SHOP_V1 } from "../config/sampleSpecs.js";
 import {
@@ -22,8 +23,8 @@ import {
 
 /**
  * Screen 5: Export Center
- * Download OpenAPI 3.0 JSON/YAML, Postman v2.1 collections, validation audit
- * reports, and full ZIP bundles with live format preview tabs.
+ * Download OpenAPI 3.0 JSON/YAML, Postman v2.1 collections, Typed SDKs,
+ * Mock Servers, Client Handoffs, and complete ZIP bundles.
  */
 export default function ExportCenterPage({
   spec = null,
@@ -32,7 +33,7 @@ export default function ExportCenterPage({
   onLoadSampleSpec,
   onNavigate,
 }) {
-  const [activeTab, setActiveTab] = useState("json"); // 'json' | 'yaml' | 'postman' | 'report'
+  const [activeTab, setActiveTab] = useState("json");
   const [yamlText, setYamlText] = useState("");
   const [postmanObj, setPostmanObj] = useState(null);
   const [validationReport, setValidationReport] = useState(null);
@@ -56,7 +57,6 @@ export default function ExportCenterPage({
     return String(spec);
   }, [spec, specObject]);
 
-  // Hydrate YAML, Postman v2.1, and Validation Report whenever active spec changes
   useEffect(() => {
     if (!spec) {
       setYamlText("");
@@ -68,7 +68,6 @@ export default function ExportCenterPage({
     let cancelled = false;
 
     async function hydrateExports() {
-      // Immediate offline-ready defaults
       if (specObject) {
         setYamlText(convertObjectToYaml(specObject));
         setPostmanObj(convertOpenApiToPostman(specObject));
@@ -76,7 +75,6 @@ export default function ExportCenterPage({
         setYamlText(String(spec));
       }
 
-      // Upgrade with authoritative backend serializers when API is online
       const [yamlRes, postmanRes, valRes] = await Promise.all([
         exportSpecYaml(spec),
         exportPostmanCollection(spec),
@@ -107,32 +105,31 @@ export default function ExportCenterPage({
 
   if (!spec) {
     return (
-      <div className="card shadow-sm border-0 text-center py-5 my-4" role="region" aria-label="Export Center Empty State">
-        <div className="card-body">
-          <span className="badge bg-secondary-subtle text-secondary mb-2">Screen 5: Export Center</span>
-          <h2 className="h4 fw-bold">No Active OpenAPI Specification</h2>
-          <p className="text-muted small mx-auto mb-4" style={{ maxWidth: "520px" }}>
-            Import a codebase in Screen 1 or generate a specification in Screen 3 to export OpenAPI JSON/YAML,
-            Postman v2.1 collections, and validation audit reports.
-          </p>
-          <div className="d-flex justify-content-center gap-2 flex-wrap">
+      <div className="sc-card sc-dropzone text-center py-5 my-4 px-3" role="region" aria-label="Export Center Empty State">
+        <span className="badge bg-secondary border mb-2">Export Center</span>
+        <h1 className="h4 fw-bold">No Active OpenAPI Specification</h1>
+        <p className="text-secondary small mx-auto mb-4" style={{ maxWidth: "520px" }}>
+          Import a codebase or generate a specification in Spec Editor to export OpenAPI JSON/YAML, Postman collections, SDKs, mock servers, and client handoffs.
+        </p>
+        <div className="d-flex justify-content-center gap-2 flex-wrap">
+          <button
+            type="button"
+            className="btn btn-outline-secondary btn-sm"
+            onClick={() => onNavigate?.("import")}
+          >
+            <ArrowLeft size={14} aria-hidden="true" />
+            <span>Go to Codebase Import</span>
+          </button>
+          {onLoadSampleSpec && (
             <button
               type="button"
-              className="btn btn-outline-secondary btn-sm"
-              onClick={() => onNavigate?.("import")}
+              className="btn btn-primary btn-sm"
+              onClick={() => onLoadSampleSpec(SAMPLE_SHOP_V1)}
             >
-              ← Go to Screen 1 (Import Codebase)
+              <Sparkles size={14} aria-hidden="true" />
+              <span>Load Sample E-Commerce Spec</span>
             </button>
-            {onLoadSampleSpec && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => onLoadSampleSpec(SAMPLE_SHOP_V1)}
-              >
-                ⚡ Load Sample E-Commerce Spec
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </div>
     );
@@ -230,53 +227,51 @@ export default function ExportCenterPage({
   };
 
   return (
-    <div className="my-3" role="region" aria-labelledby="export-center-heading">
-      {/* Header & Summary Banner */}
-      <div className="card border-0 shadow-sm mb-3">
-        <div className="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
-          <div>
-            <span className="badge bg-success-subtle text-success mb-1">Screen 5: Export Center</span>
-            <h2 id="export-center-heading" className="h4 fw-bold mb-1">
-              {specObject?.info?.title || "SpecCraft Generated API"}{" "}
-              <span className="badge bg-light text-dark border fw-normal">
-                v{specObject?.info?.version || "1.0.0"}
-              </span>
-            </h2>
-            <p className="text-muted small mb-0">
-              Download production OpenAPI 3.0 specs, Postman v2.1 collections, and validation reports.
-            </p>
-          </div>
+    <div role="region" aria-labelledby="export-center-heading">
+      {/* Studio Page Header */}
+      <div className="sc-page-header">
+        <div>
+          <h1 id="export-center-heading" className="sc-page-title d-flex align-items-center gap-2 flex-wrap">
+            <span>{specObject?.info?.title || "SpecCraft Generated API"}</span>
+            <span className="sc-version-badge">v{specObject?.info?.version || "1.0.0"}</span>
+          </h1>
+          <p className="sc-page-subtitle">
+            Download deterministic OpenAPI 3.0 artifacts, Postman collections, client SDKs, mock servers, and white-label handoff docs.
+          </p>
+        </div>
 
-          <div className="d-flex gap-2 flex-wrap align-items-center">
-            <span className="badge bg-primary-subtle text-primary px-3 py-2">
-              {pathCount || endpoints.length} Paths
-            </span>
-            <span className="badge bg-info-subtle text-info-emphasis px-3 py-2">
-              {schemaCount} Schemas
-            </span>
-            <span
-              className={`badge px-3 py-2 ${
-                errorCount === 0 ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger"
-              }`}
-            >
-              {errorCount === 0 ? "● Valid OpenAPI 3.0" : `${errorCount} Validation Error(s)`}
-            </span>
-            {diagnostics.length > 0 && (
-              <span className="badge bg-warning-subtle text-warning-emphasis px-3 py-2">
-                {diagnostics.length} AST Diagnostic(s)
-              </span>
+        <div className="d-flex gap-2 flex-wrap align-items-center sc-tabular-nums">
+          <span className="badge badge-method-post">{pathCount || endpoints.length} Paths</span>
+          <span className="badge bg-info-subtle text-info border border-info-subtle py-1 px-2">
+            {schemaCount} Schemas
+          </span>
+          <span
+            className={`sc-status-pill ${errorCount === 0 ? "sc-status-online" : "sc-status-offline"}`}
+          >
+            {errorCount === 0 ? (
+              <>
+                <CheckCircle2 size={12} aria-hidden="true" />
+                <span>Valid OpenAPI 3.0</span>
+              </>
+            ) : (
+              <span>{errorCount} Validation Error(s)</span>
             )}
-          </div>
+          </span>
+          {diagnostics.length > 0 && (
+            <span className="badge badge-method-put">
+              {diagnostics.length} Diagnostic(s)
+            </span>
+          )}
         </div>
       </div>
 
       {statusNotice && (
-        <div className={`alert alert-${statusNotice.type} py-2 small`} role="status" aria-live="polite">
+        <div className={`alert alert-${statusNotice.type} py-2 small mb-3`} role="status" aria-live="polite">
           {statusNotice.text}
         </div>
       )}
 
-      {/* 4 Export Cards + Bundle */}
+      {/* 2-Column Export Grid + White-Label Handoff */}
       <div className="mb-4">
         <ExportControls
           isExporting={isExporting}
@@ -303,41 +298,44 @@ export default function ExportCenterPage({
       </div>
 
       {/* Live Preview Tabs */}
-      <div className="card border shadow-sm">
-        <div className="card-header bg-white d-flex justify-content-between align-items-center flex-wrap gap-2">
-          <ul className="nav nav-tabs card-header-tabs" role="tablist">
+      <div className="sc-card overflow-hidden">
+        <div
+          className="px-3 py-2 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2"
+          style={{ background: "var(--sc-elevated)" }}
+        >
+          <div className="sc-segmented" role="tablist" aria-label="Artifact preview format">
             {[
               { id: "json", label: "OpenAPI JSON" },
               { id: "yaml", label: "OpenAPI YAML" },
-              { id: "postman", label: "Postman v2.1 Preview" },
+              { id: "postman", label: "Postman v2.1" },
               { id: "report", label: "Validation Report" },
             ].map((tab) => (
-              <li className="nav-item" key={tab.id} role="presentation">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tab.id}
-                  className={`nav-link ${activeTab === tab.id ? "active fw-semibold" : ""}`}
-                  onClick={() => setActiveTab(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              </li>
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                className={`sc-segmented-btn ${activeTab === tab.id ? "active" : ""}`}
+                onClick={() => setActiveTab(tab.id)}
+              >
+                {tab.label}
+              </button>
             ))}
-          </ul>
+          </div>
 
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary"
             onClick={() => onNavigate?.("editor")}
           >
-            ← Back to Spec Editor (Screen 3)
+            <ArrowLeft size={13} aria-hidden="true" />
+            <span>Back to Spec Editor</span>
           </button>
         </div>
 
-        <div className="card-body p-0" role="tabpanel">
+        <div role="tabpanel">
           <pre
-            className="mb-0 p-3 bg-dark text-light font-monospace"
+            className="mb-0 p-3 sc-code-surface font-monospace border-0 rounded-0"
             style={{ maxHeight: "420px", overflow: "auto", fontSize: "12px" }}
           >
             {previewMap[activeTab] || "No preview available."}
@@ -347,4 +345,3 @@ export default function ExportCenterPage({
     </div>
   );
 }
-
