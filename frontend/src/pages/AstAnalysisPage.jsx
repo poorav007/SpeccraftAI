@@ -143,14 +143,16 @@ export default function AstAnalysisPage({
           )}
           {bulkEnriching && (
             <div className="d-inline-flex align-items-center gap-2">
-              <span className="sc-status-pill sc-status-waking sc-tabular-nums" role="status">
-                <span
-                  className="spinner-border spinner-border-sm"
-                  style={{ width: "11px", height: "11px", borderWidth: "1.5px" }}
-                  aria-hidden="true"
-                />
-                <span>Enriching {bulkProgress.completed}/{bulkProgress.total}...</span>
-              </span>
+              <div className="ai-border-beam is-generating">
+                <div className="ai-border-beam-inner px-3 py-1 d-inline-flex align-items-center gap-2 small sc-tabular-nums" role="status">
+                  <span
+                    className="spinner-border spinner-border-sm text-primary"
+                    style={{ width: "11px", height: "11px", borderWidth: "1.5px" }}
+                    aria-hidden="true"
+                  />
+                  <span>Enriching {bulkProgress.completed}/{bulkProgress.total}...</span>
+                </div>
+              </div>
               <button
                 type="button"
                 className="btn btn-sm btn-outline-danger"

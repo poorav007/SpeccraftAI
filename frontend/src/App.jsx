@@ -24,10 +24,21 @@ function readInitialTheme() {
   }
 }
 
+function readInitialAiSidebarOpen() {
+  try {
+    const stored = localStorage.getItem("sc-ai-open");
+    if (stored === "true" || stored === "false") return stored === "true";
+    return typeof window !== "undefined" ? window.innerWidth >= 992 : true;
+  } catch {
+    return true;
+  }
+}
+
 export default function App() {
   const [state, setState] = useState(() => loadState());
   const [activeScreen, setActiveScreen] = useState("import");
-  const [aiCopilotOpen, setAiCopilotOpen] = useState(false);
+  const [aiCopilotOpen, setAiCopilotOpen] = useState(readInitialAiSidebarOpen);
+  const [aiSidebarWidth, setAiSidebarWidth] = useState(360);
   const [theme, setTheme] = useState(readInitialTheme);
   const [parseMetadata, setParseMetadata] = useState({
     schemas: {},
@@ -222,8 +233,24 @@ export default function App() {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
   }
 
+  function handleToggleAiCopilot(forceNext) {
+    setAiCopilotOpen((prev) => {
+      const next = typeof forceNext === "boolean" ? forceNext : !prev;
+      try {
+        localStorage.setItem("sc-ai-open", String(next));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }
+
   return (
-    <div className="sc-app-layout">
+    <div
+      className="sc-app-layout"
+      data-ai-open={aiCopilotOpen ? "true" : "false"}
+      style={{ "--sc-ai-sidebar-width": `${aiSidebarWidth}px` }}
+    >
       <a href="#main-content" className="skip-link visually-hidden">
         Skip to main content
       </a>
@@ -239,15 +266,17 @@ export default function App() {
         backendStatus={{ ...backendStatus, online: effectiveBackendOnline }}
         onToggleLocalMode={handleToggleManualLocalMode}
         onReset={handleReset}
-        onOpenAiCopilot={() => setAiCopilotOpen(true)}
+        onOpenAiCopilot={() => handleToggleAiCopilot()}
         theme={theme}
         onToggleTheme={handleToggleTheme}
       />
 
-      {/* Persistent AI Copilot Drawer */}
+      {/* Persistent Docked Right AI Assistant Sidebar */}
       <AiCopilotDrawer
         isOpen={aiCopilotOpen}
-        onClose={() => setAiCopilotOpen(false)}
+        width={aiSidebarWidth}
+        onWidthChange={setAiSidebarWidth}
+        onClose={() => handleToggleAiCopilot(false)}
         endpoints={state.endpoints || []}
         schemas={parseMetadata.schemas}
         spec={state.specs?.["parsed-preview"] || null}

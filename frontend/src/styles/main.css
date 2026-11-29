@@ -1554,65 +1554,144 @@ details > summary {
   font-weight: 700;
 }
 
-@keyframes sc-border-beam-spin {
-  from {
-    transform: translate(-50%, -50%) rotate(0deg);
-  }
+@property --angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes border-beam-spin {
   to {
-    transform: translate(-50%, -50%) rotate(360deg);
+    --angle: 360deg;
   }
 }
 
-.sc-border-beam-wrap {
+.ai-border-beam {
   position: relative;
-  border-radius: var(--sc-radius-md);
+  border-radius: 12px;
   padding: 1.5px;
   background: var(--sc-border);
-  overflow: hidden;
-  transition: background-color 180ms ease;
+  isolation: isolate;
 }
 
-.sc-border-beam-wrap::before {
+.ai-border-beam:focus-within,
+.ai-border-beam.is-generating {
+  background: conic-gradient(
+    from var(--angle),
+    transparent 65%,
+    #3b82f6 82%,
+    #a855f7 92%,
+    #ffffff 100%
+  );
+  animation: border-beam-spin 3.5s linear infinite;
+}
+
+.ai-border-beam::before {
   content: "";
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 200%;
-  aspect-ratio: 1;
-  background: conic-gradient(
-    from 0deg,
-    transparent 0deg 260deg,
-    var(--sc-accent) 310deg,
-    #818cf8 340deg,
-    transparent 360deg
-  );
+  inset: -2px;
+  border-radius: inherit;
+  background: inherit;
+  filter: blur(10px);
   opacity: 0;
-  transform: translate(-50%, -50%) rotate(0deg);
-  transition: opacity 200ms var(--ease-out);
+  z-index: -1;
   pointer-events: none;
+  transition: opacity 200ms var(--ease-out);
 }
 
-.sc-border-beam-wrap:focus-within::before,
-.sc-border-beam-wrap[data-loading="true"]::before {
-  opacity: 1;
-  animation: sc-border-beam-spin 2.4s linear infinite;
+.ai-border-beam:focus-within::before,
+.ai-border-beam.is-generating::before {
+  opacity: 0.45;
 }
 
-.sc-border-beam-inner {
-  position: relative;
-  z-index: 1;
-  background: var(--sc-input);
-  border-radius: calc(var(--sc-radius-md) - 1.5px);
+.ai-border-beam-inner {
+  background: var(--surface-bg, var(--sc-surface, #0b0d10));
+  border-radius: 10.5px;
 }
 
-.sc-border-beam-inner .form-control:focus {
+.ai-border-beam-inner .form-control:focus {
   box-shadow: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sc-border-beam-wrap:focus-within::before,
-  .sc-border-beam-wrap[data-loading="true"]::before {
+  .ai-border-beam:focus-within,
+  .ai-border-beam.is-generating {
     animation: none;
     background: var(--sc-accent);
+  }
+  .ai-border-beam::before {
+    opacity: 0 !important;
+  }
+}
+
+/* ============================================================
+   DOCKED RIGHT AI ASSISTANT SIDEBAR (Antigravity-style)
+   ============================================================ */
+
+.sc-right-ai-sidebar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--sc-ai-sidebar-width, 360px);
+  min-width: 300px;
+  max-width: 560px;
+  background: var(--sc-sidebar-bg);
+  border-left: 1px solid var(--sc-border);
+  display: flex;
+  flex-direction: column;
+  z-index: 1035;
+  transform: translateX(0);
+  transition: transform 240ms var(--ease-drawer), width 180ms var(--ease-out);
+}
+
+.sc-right-ai-sidebar[data-open="false"] {
+  transform: translateX(100%);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.sc-ai-resize-handle {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+  background: transparent;
+  transition: background-color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sc-ai-resize-handle:hover,
+  .sc-ai-resize-handle:active {
+    background: var(--sc-accent);
+  }
+}
+
+@media (min-width: 992px) {
+  .sc-app-layout[data-ai-open="true"] .sc-main-content {
+    margin-right: var(--sc-ai-sidebar-width, 360px);
+    transition: margin-right 200ms var(--ease-drawer);
+  }
+}
+
+@media (max-width: 991.98px) {
+  .sc-right-ai-sidebar {
+    width: min(400px, 94vw);
+    min-width: 280px;
+    box-shadow: var(--sc-shadow-lg);
+    z-index: 1050;
+  }
+  .sc-ai-resize-handle {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-right-ai-sidebar,
+  .sc-app-layout[data-ai-open="true"] .sc-main-content {
+    transition: none;
   }
 }
