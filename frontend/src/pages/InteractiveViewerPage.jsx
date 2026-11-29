@@ -2,19 +2,20 @@ import React from "react";
 import SwaggerPreview from "../components/viewer/SwaggerPreview.jsx";
 
 /**
- * InteractiveViewerPage: Dedicated Swagger UI viewer page.
+ * InteractiveViewerPage: Dedicated interactive OpenAPI reference page.
  */
-export default function InteractiveViewerPage({ spec, onGenerateSpec }) {
+export default function InteractiveViewerPage({ spec, onGenerateSpec, theme = "dark" }) {
   return (
-    <div className="py-2">
-      <div className="mb-3">
-        <h2 className="h4 mb-1 fw-bold">Interactive API Documentation Viewer</h2>
-        <p className="text-muted small mb-0">
-          Explore extracted routes, test operations, and inspect schemas via Swagger UI.
-        </p>
+    <div>
+      <div className="sc-page-header">
+        <div>
+          <h1 className="sc-page-title">Interactive API Documentation Viewer</h1>
+          <p className="sc-page-subtitle">
+            Explore extracted routes, test operations, and inspect schemas via Scalar or Swagger UI.
+          </p>
+        </div>
       </div>
-      <SwaggerPreview spec={spec} onGenerateSpec={onGenerateSpec} height="850px" />
+      <SwaggerPreview spec={spec} onGenerateSpec={onGenerateSpec} height="850px" theme={theme} showSidebar={true} />
     </div>
   );
 }
-

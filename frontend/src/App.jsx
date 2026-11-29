@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { ArrowRight } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import Navbar from "./components/common/Navbar.jsx";
 import AstAnalysisPage from "./pages/AstAnalysisPage.jsx";
@@ -11,10 +12,21 @@ import { STORAGE_KEY, loadState, resetState, saveState } from "./utils/localStor
 import { updateEndpointMetadata } from "./utils/routeHelpers.js";
 
 const WAKE_BUDGET_SECONDS = 50;
+const THEME_STORAGE_KEY = "sc-theme";
+
+function readInitialTheme() {
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === "light" || stored === "dark" ? stored : "dark";
+  } catch {
+    return "dark";
+  }
+}
 
 export default function App() {
   const [state, setState] = useState(() => loadState());
   const [activeScreen, setActiveScreen] = useState("import");
+  const [theme, setTheme] = useState(readInitialTheme);
   const [parseMetadata, setParseMetadata] = useState({
     schemas: {},
     metrics: null,
@@ -29,6 +41,30 @@ export default function App() {
     manualLocalMode: false,
   });
   const [wakeElapsedSeconds, setWakeElapsedSeconds] = useState(0);
+
+  // Sync theme token attribute + <meta name="color-scheme"> + cross-tab storage
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute("content", theme);
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage failures in restricted contexts
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    function handleStorage(e) {
+      if (e.key === THEME_STORAGE_KEY && (e.newValue === "light" || e.newValue === "dark")) {
+        setTheme(e.newValue);
+      }
+    }
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -167,10 +203,19 @@ export default function App() {
     setActiveScreen("import");
   }
 
+  function handleToggleTheme() {
+    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
+  }
+
   return (
-    <div className="container-xl py-3">
-      <Toaster position="bottom-right" richColors />
-      {/* Global Application Navigation Bar */}
+    <div className="sc-app-layout">
+      <a href="#main-content" className="skip-link visually-hidden">
+        Skip to main content
+      </a>
+
+      <Toaster position="bottom-right" theme={theme} richColors />
+
+      {/* Left Studio Sidebar */}
       <Navbar
         activeScreen={activeScreen}
         onSelectScreen={setActiveScreen}
@@ -179,113 +224,120 @@ export default function App() {
         backendStatus={{ ...backendStatus, online: effectiveBackendOnline }}
         onToggleLocalMode={handleToggleManualLocalMode}
         onReset={handleReset}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
-      {/* Screen Router */}
-      <main>
-        {activeScreen === "import" && (
-          <div>
-            <CodebaseImportPage
-              endpoints={state.endpoints}
-              backendStatus={{ ...backendStatus, online: effectiveBackendOnline }}
-              wakeElapsedSeconds={wakeElapsedSeconds}
-              wakeBudgetSeconds={WAKE_BUDGET_SECONDS}
-              onBackendConfirmedOnline={handleBackendConfirmedOnline}
-              onParseSuccess={handleParseSuccess}
-            />
+      {/* Main Studio Workspace */}
+      <main id="main-content" tabIndex={-1} className="sc-main-content">
+        <div key={activeScreen} className="sc-page-container sc-screen-enter">
+          {activeScreen === "import" && (
+            <div>
+              <CodebaseImportPage
+                endpoints={state.endpoints}
+                backendStatus={{ ...backendStatus, online: effectiveBackendOnline }}
+                wakeElapsedSeconds={wakeElapsedSeconds}
+                wakeBudgetSeconds={WAKE_BUDGET_SECONDS}
+                onBackendConfirmedOnline={handleBackendConfirmedOnline}
+                onParseSuccess={handleParseSuccess}
+              />
 
-            {(state.endpoints || []).length > 0 && (
-              <div className="row justify-content-center mt-3">
-                <div className="col-12 col-md-10 col-lg-8 text-end">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => setActiveScreen("analysis")}
-                  >
-                    Review {state.endpoints.length} Extracted Route(s) in Screen 2 →
-                  </button>
+              {(state.endpoints || []).length > 0 && (
+                <div className="row justify-content-center mt-3">
+                  <div className="col-12 col-xl-10 d-flex justify-content-end">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => setActiveScreen("analysis")}
+                    >
+                      <span>Review {state.endpoints.length} Extracted Route(s) in AST Analysis</span>
+                      <ArrowRight size={15} aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeScreen === "analysis" && (
-          <AstAnalysisPage
-            endpoints={state.endpoints || []}
-            schemas={parseMetadata.schemas}
-            metrics={parseMetadata.metrics}
-            diagnostics={parseMetadata.diagnostics}
-            orphanedOverlayKeys={parseMetadata.orphanedOverlayKeys}
-            onDismissOrphanedKey={handleDismissOrphanedKey}
-            onUpdateEndpoint={handleUpdateEndpoint}
-            onNavigate={(screenId) => setActiveScreen(screenId)}
-          />
-        )}
-
-        {activeScreen === "editor" && (
-          <SpecificationEditorPage
-            endpoints={state.endpoints || []}
-            schemas={parseMetadata.schemas}
-            initialSpec={state.specs?.["parsed-preview"] || null}
-            onSaveSpec={(spec, format) => {
-              const nextState = {
-                ...state,
-                specs: {
-                  ...state.specs,
-                  "parsed-preview": spec,
-                },
-              };
-              saveState(nextState);
-              setState(nextState);
-            }}
-            onNavigate={(screenId) => setActiveScreen(screenId)}
-          />
-        )}
-
-        {activeScreen === "diff" && (
-          <SpecificationDiffPage
-            currentSpec={state.specs?.["parsed-preview"] || null}
-            onNavigate={(screenId) => setActiveScreen(screenId)}
-          />
-        )}
-
-        {activeScreen === "export" && (
-          <ExportCenterPage
-            spec={state.specs?.["parsed-preview"] || null}
-            endpoints={state.endpoints || []}
-            diagnostics={parseMetadata.diagnostics}
-            onLoadSampleSpec={(sampleSpec) => {
-              const nextState = {
-                ...state,
-                specs: {
-                  ...state.specs,
-                  "parsed-preview": sampleSpec,
-                },
-              };
-              saveState(nextState);
-              setState(nextState);
-            }}
-            onNavigate={(screenId) => setActiveScreen(screenId)}
-          />
-        )}
-      </main>
-
-      {/* Developer State Inspector Footer */}
-      <footer className="mt-5 pt-3 border-top">
-        <details className="text-muted small">
-          <summary className="cursor-pointer user-select-none">
-            Developer Persisted State (<code>localStorage[&apos;{STORAGE_KEY}&apos;]</code>)
-          </summary>
-          <div className="card mt-2 bg-light">
-            <div className="card-body p-2">
-              <pre className="mb-0 font-monospace" style={{ maxHeight: "200px", overflow: "auto", fontSize: "11px" }}>
-                {JSON.stringify(state, null, 2)}
-              </pre>
+              )}
             </div>
-          </div>
-        </details>
-      </footer>
+          )}
+
+          {activeScreen === "analysis" && (
+            <AstAnalysisPage
+              endpoints={state.endpoints || []}
+              schemas={parseMetadata.schemas}
+              metrics={parseMetadata.metrics}
+              diagnostics={parseMetadata.diagnostics}
+              orphanedOverlayKeys={parseMetadata.orphanedOverlayKeys}
+              onDismissOrphanedKey={handleDismissOrphanedKey}
+              onUpdateEndpoint={handleUpdateEndpoint}
+              onNavigate={(screenId) => setActiveScreen(screenId)}
+            />
+          )}
+
+          {activeScreen === "editor" && (
+            <SpecificationEditorPage
+              endpoints={state.endpoints || []}
+              schemas={parseMetadata.schemas}
+              initialSpec={state.specs?.["parsed-preview"] || null}
+              theme={theme}
+              onSaveSpec={(spec) => {
+                const nextState = {
+                  ...state,
+                  specs: {
+                    ...state.specs,
+                    "parsed-preview": spec,
+                  },
+                };
+                saveState(nextState);
+                setState(nextState);
+              }}
+              onNavigate={(screenId) => setActiveScreen(screenId)}
+            />
+          )}
+
+          {activeScreen === "diff" && (
+            <SpecificationDiffPage
+              currentSpec={state.specs?.["parsed-preview"] || null}
+              onNavigate={(screenId) => setActiveScreen(screenId)}
+            />
+          )}
+
+          {activeScreen === "export" && (
+            <ExportCenterPage
+              spec={state.specs?.["parsed-preview"] || null}
+              endpoints={state.endpoints || []}
+              diagnostics={parseMetadata.diagnostics}
+              onLoadSampleSpec={(sampleSpec) => {
+                const nextState = {
+                  ...state,
+                  specs: {
+                    ...state.specs,
+                    "parsed-preview": sampleSpec,
+                  },
+                };
+                saveState(nextState);
+                setState(nextState);
+              }}
+              onNavigate={(screenId) => setActiveScreen(screenId)}
+            />
+          )}
+
+          {/* Developer State Inspector Footer */}
+          <footer className="mt-5 pt-3 border-top">
+            <details className="text-muted small">
+              <summary className="user-select-none">
+                Developer Persisted State (<code>localStorage[&apos;{STORAGE_KEY}&apos;]</code>)
+              </summary>
+              <div className="sc-card mt-2 p-2">
+                <pre
+                  className="mb-0 font-monospace sc-code-surface p-2 rounded"
+                  style={{ maxHeight: "200px", overflow: "auto", fontSize: "11px" }}
+                >
+                  {JSON.stringify(state, null, 2)}
+                </pre>
+              </div>
+            </details>
+          </footer>
+        </div>
+      </main>
     </div>
   );
 }

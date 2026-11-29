@@ -1,8 +1,23 @@
 import React, { useState } from "react";
+import {
+  Check,
+  Copy,
+  Download,
+  FileCheck2,
+  FileCode2,
+  FileJson,
+  FileText,
+  Package,
+  Printer,
+  Send,
+  Server,
+  TerminalSquare,
+} from "lucide-react";
 
 /**
- * ExportControls: 4-card download & copy grid for OpenAPI JSON, OpenAPI YAML,
- * Postman Collection v2.1, and Markdown Validation Report, plus ZIP bundle action.
+ * ExportControls: Clean 2-column studio grid of export cards (OpenAPI JSON/YAML,
+ * Postman v2.1, TypeScript & Python SDKs, Mock Server, Validation Audit Report)
+ * plus a dedicated White-Label Client Handoff & Bundle bar.
  */
 export default function ExportControls({
   onDownloadJson,
@@ -35,13 +50,14 @@ export default function ExportControls({
     }
   }
 
-  const cards = [
+  const primaryCards = [
     {
       id: "json",
+      Icon: FileJson,
       badge: "OpenAPI 3.0.3",
-      badgeClass: "bg-primary-subtle text-primary",
+      badgeClass: "badge-method-post",
       title: "OpenAPI JSON",
-      description: "Formatted, deterministic JSON specification ready for codegen & CI.",
+      description: "Deterministic JSON specification ready for codegen & CI.",
       filename: "openapi_spec.json",
       downloadLabel: "Download JSON",
       onDownload: onDownloadJson,
@@ -49,10 +65,11 @@ export default function ExportControls({
     },
     {
       id: "yaml",
+      Icon: FileCode2,
       badge: "OpenAPI 3.0.3",
-      badgeClass: "bg-info-subtle text-info-emphasis",
+      badgeClass: "bg-info-subtle text-info border border-info-subtle",
       title: "OpenAPI YAML",
-      description: "Clean human-readable YAML specification for Git & SwaggerHub.",
+      description: "Readable YAML specification for Git & SwaggerHub.",
       filename: "openapi_spec.yaml",
       downloadLabel: "Download YAML",
       onDownload: onDownloadYaml,
@@ -60,10 +77,11 @@ export default function ExportControls({
     },
     {
       id: "postman",
+      Icon: Send,
       badge: "Postman v2.1",
-      badgeClass: "bg-warning-subtle text-warning-emphasis",
+      badgeClass: "badge-method-put",
       title: "Postman Collection",
-      description: "Importable collection with tag folders, :vars, and sample bodies.",
+      description: "Importable collection with tag folders, variables & payloads.",
       filename: "spec.postman_collection.json",
       downloadLabel: "Download Postman",
       onDownload: onDownloadPostman,
@@ -71,10 +89,11 @@ export default function ExportControls({
     },
     {
       id: "report",
+      Icon: FileCheck2,
       badge: "Audit Log",
-      badgeClass: "bg-success-subtle text-success",
+      badgeClass: "badge-method-get",
       title: "Validation Report",
-      description: "Markdown audit summary of paths, schemas, errors, and warnings.",
+      description: "Markdown audit summary of routes, schemas & diagnostics.",
       filename: "validation_report.md",
       downloadLabel: "Download Report",
       onDownload: onDownloadReport,
@@ -83,53 +102,150 @@ export default function ExportControls({
   ];
 
   return (
-    <section aria-label="Export format controls">
-      <div className="row g-3">
-        {cards.map((card) => (
-          <div key={card.id} className="col-12 col-md-6 col-lg-3">
-            <div className="card h-100 border shadow-sm">
-              <div className="card-body d-flex flex-column">
-                <div className="d-flex justify-content-between align-items-center mb-2">
-                  <span className={`badge ${card.badgeClass}`}>{card.badge}</span>
+    <section aria-label="Export format controls" className="d-flex flex-column gap-3">
+      {/* Clean 2-Column Studio Grid */}
+      <div className="sc-export-grid">
+        {primaryCards.map((card) => {
+          const Icon = card.Icon;
+          return (
+            <div key={card.id} className="sc-card p-3 d-flex flex-column justify-content-between">
+              <div>
+                <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
+                  <span className={`badge ${card.badgeClass}`} style={{ minWidth: "auto" }}>
+                    {card.badge}
+                  </span>
                   <code className="small text-muted">{card.filename}</code>
                 </div>
-                <h3 className="h6 fw-bold mb-1">{card.title}</h3>
-                <p className="small text-muted mb-3 flex-grow-1">{card.description}</p>
+                <h2 className="h6 fw-bold mb-1 d-flex align-items-center gap-2">
+                  <Icon size={16} className="text-primary flex-shrink-0" aria-hidden="true" />
+                  <span>{card.title}</span>
+                </h2>
+                <p className="small text-secondary mb-3">{card.description}</p>
+              </div>
 
-                <div className="d-grid gap-2">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={card.onDownload}
-                    disabled={isExporting}
-                    aria-label={card.downloadLabel}
-                  >
-                    ⬇ {card.downloadLabel}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline-secondary btn-sm"
-                    onClick={() => handleCopy(card.id, card.onCopy)}
-                    disabled={isExporting}
-                    aria-label={`Copy ${card.title} to clipboard`}
-                  >
-                    {copiedId === card.id ? "✓ Copied!" : `Copy ${card.title}`}
-                  </button>
-                </div>
+              <div className="d-flex gap-2 flex-wrap">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm flex-grow-1"
+                  onClick={card.onDownload}
+                  disabled={isExporting}
+                  aria-label={card.downloadLabel}
+                >
+                  <Download size={13} aria-hidden="true" />
+                  <span>{card.downloadLabel}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary btn-sm"
+                  onClick={() => handleCopy(card.id, card.onCopy)}
+                  disabled={isExporting}
+                  aria-label={`Copy ${card.title} to clipboard`}
+                >
+                  {copiedId === card.id ? (
+                    <>
+                      <Check size={13} aria-hidden="true" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={13} aria-hidden="true" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
+          );
+        })}
+
+        {/* Card 5: Typed Client SDKs */}
+        {onDownloadSdk && (
+          <div className="sc-card p-3 d-flex flex-column justify-content-between">
+            <div>
+              <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
+                <span className="badge badge-method-post" style={{ minWidth: "auto" }}>
+                  SDK Codegen
+                </span>
+                <code className="small text-muted">client.ts / client.py</code>
+              </div>
+              <h2 className="h6 fw-bold mb-1 d-flex align-items-center gap-2">
+                <TerminalSquare size={16} className="text-primary flex-shrink-0" aria-hidden="true" />
+                <span>Typed Client SDKs</span>
+              </h2>
+              <p className="small text-secondary mb-3">
+                Zero-dependency TypeScript fetch client &amp; typed Python requests SDK.
+              </p>
+            </div>
+
+            <div className="d-flex gap-2 flex-wrap">
+              <button
+                type="button"
+                className="btn btn-outline-primary btn-sm flex-grow-1"
+                onClick={() => onDownloadSdk("typescript")}
+                disabled={isExporting}
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>TypeScript SDK (.ts)</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline-secondary btn-sm flex-grow-1"
+                onClick={() => onDownloadSdk("python")}
+                disabled={isExporting}
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>Python SDK (.py)</span>
+              </button>
+            </div>
           </div>
-        ))}
+        )}
+
+        {/* Card 6: Mock API Server */}
+        {onDownloadMockServer && (
+          <div className="sc-card p-3 d-flex flex-column justify-content-between">
+            <div>
+              <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
+                <span className="badge badge-method-get" style={{ minWidth: "auto" }}>
+                  Runnable Sandbox
+                </span>
+                <code className="small text-muted">mock_server.py</code>
+              </div>
+              <h2 className="h6 fw-bold mb-1 d-flex align-items-center gap-2">
+                <Server size={16} className="text-success flex-shrink-0" aria-hidden="true" />
+                <span>Mock API Server</span>
+              </h2>
+              <p className="small text-secondary mb-3">
+                Standalone FastAPI mock server with generated schema fixtures.
+              </p>
+            </div>
+
+            <div className="d-flex gap-2">
+              <button
+                type="button"
+                className="btn btn-outline-success btn-sm flex-grow-1"
+                onClick={onDownloadMockServer}
+                disabled={isExporting}
+              >
+                <Download size={13} aria-hidden="true" />
+                <span>Download Mock Server (.py)</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
+      {/* White-Label Client Handoff PDF/HTML & Complete ZIP Bundle Bar */}
       {(onDownloadBundle || onPrintHandoff || onDownloadHandoffHtml) && (
-        <div className="card border shadow-sm mt-3 bg-light">
-          <div className="card-body py-3 d-flex justify-content-between align-items-center flex-wrap gap-3">
+        <div className="sc-card p-3" style={{ background: "var(--sc-elevated)" }}>
+          <div className="d-flex justify-content-between align-items-center flex-wrap gap-3">
             {(onPrintHandoff || onDownloadHandoffHtml) && (
               <div className="d-flex align-items-center gap-2 flex-wrap">
-                <label htmlFor="handoff-brand-input" className="small fw-semibold text-muted mb-0">
-                  Client / Brand Name:
-                </label>
+                <span className="d-inline-flex align-items-center gap-1 fw-semibold small">
+                  <FileText size={14} className="text-primary" aria-hidden="true" />
+                  <label htmlFor="handoff-brand-input" className="mb-0 text-secondary">
+                    Client / Brand Name:
+                  </label>
+                </span>
                 <input
                   id="handoff-brand-input"
                   type="text"
@@ -142,12 +258,13 @@ export default function ExportControls({
                 {onPrintHandoff && (
                   <button
                     type="button"
-                    className="btn btn-outline-dark btn-sm"
+                    className="btn btn-outline-secondary btn-sm"
                     onClick={onPrintHandoff}
                     disabled={isExporting}
                     aria-label="Print or Save Client Handoff PDF"
                   >
-                    🖨️ Print / Save Client Handoff PDF
+                    <Printer size={13} aria-hidden="true" />
+                    <span>Print / Save Handoff PDF</span>
                   </button>
                 )}
                 {onDownloadHandoffHtml && (
@@ -158,53 +275,23 @@ export default function ExportControls({
                     disabled={isExporting}
                     aria-label="Download Standalone Handoff HTML"
                   >
-                    ⬇ Download Handoff (.html)
+                    <Download size={13} aria-hidden="true" />
+                    <span>Handoff (.html)</span>
                   </button>
                 )}
               </div>
             )}
 
-            {onDownloadSdk && (
-              <div className="d-flex align-items-center gap-2">
-                <button
-                  type="button"
-                  className="btn btn-outline-primary btn-sm"
-                  onClick={() => onDownloadSdk("typescript")}
-                  disabled={isExporting}
-                >
-                  ⬇ TypeScript SDK (.ts)
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-outline-primary btn-sm"
-                  onClick={() => onDownloadSdk("python")}
-                  disabled={isExporting}
-                >
-                  ⬇ Python SDK (.py)
-                </button>
-              </div>
-            )}
-
-            {onDownloadMockServer && (
-              <button
-                type="button"
-                className="btn btn-outline-success btn-sm"
-                onClick={onDownloadMockServer}
-                disabled={isExporting}
-              >
-                🧪 Mock Server (.py)
-              </button>
-            )}
-
             {onDownloadBundle && (
               <button
                 type="button"
-                className="btn btn-dark btn-sm ms-auto"
+                className="btn btn-primary btn-sm ms-auto"
                 onClick={onDownloadBundle}
                 disabled={isExporting}
                 aria-label="Download Complete Documentation Bundle ZIP"
               >
-                {isExporting ? "Preparing Bundle..." : "📦 Download Full API Documentation Bundle (.zip)"}
+                <Package size={14} aria-hidden="true" />
+                <span>{isExporting ? "Preparing Bundle..." : "Download Complete Bundle (.zip)"}</span>
               </button>
             )}
           </div>
@@ -213,4 +300,3 @@ export default function ExportControls({
     </section>
   );
 }
-

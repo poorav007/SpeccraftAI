@@ -20,7 +20,7 @@ export default function CodebaseImportPage({
 
   return (
     <div className="row justify-content-center">
-      <div className="col-12 col-md-10 col-lg-8">
+      <div className="col-12 col-xl-10">
         {isWaking ? (
           <BackendWakeSkeleton
             elapsedSeconds={wakeElapsedSeconds}
@@ -38,4 +38,3 @@ export default function CodebaseImportPage({
     </div>
   );
 }
-

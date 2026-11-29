@@ -1,4 +1,15 @@
 import { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  Archive,
+  CheckCircle2,
+  Code2,
+  Info,
+  Link2,
+  Play,
+  RotateCcw,
+  UploadCloud,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   checkBackendHealth,
@@ -7,6 +18,7 @@ import {
   uploadAndParseArchive,
 } from "../../services/apiClient.js";
 import { parseRouteCode } from "../../utils/parser.js";
+import { getMethodBadgeClass } from "../../utils/routeHelpers.js";
 
 const SAMPLE_FASTAPI_CODE = `from fastapi import FastAPI
 from pydantic import BaseModel
@@ -206,114 +218,127 @@ export default function ProjectUploader({
     }
   }
 
-  function getMethodBadgeClass(method) {
-    const m = (method || "").toUpperCase();
-    if (m === "GET") return "text-bg-primary";
-    if (m === "POST") return "text-bg-success";
-    if (m === "PUT" || m === "PATCH") return "text-bg-warning";
-    if (m === "DELETE") return "text-bg-danger";
-    return "text-bg-secondary";
-  }
-
   return (
-    <div className="card shadow-sm border-0">
-      {/* Header with Backend Status Badge & Outcome-Focused Copy */}
-      <div className="card-header bg-body-tertiary d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+    <div>
+      {/* Studio Page Header */}
+      <div className="sc-page-header">
         <div>
-          <h2 className="h5 mb-0 fw-bold">Import API Project</h2>
-          <small className="text-muted">
-            Connect a GitHub repo or upload FastAPI / Flask / Express code → generate OpenAPI docs &amp; breaking-change checks in under 1 second
-          </small>
+          <h1 className="sc-page-title">Import API Project</h1>
+          <p className="sc-page-subtitle">
+            Connect a GitHub repository or upload FastAPI, Flask, or Express code to generate OpenAPI docs and breaking-change checks in under 1 second.
+          </p>
         </div>
-        <div>
+
+        <div className="d-flex align-items-center">
           {backendOnline === true && (
-            <span className="badge text-bg-success d-inline-flex align-items-center gap-1.5 px-2.5 py-1.5 shadow-xs">
-              <span className="spinner-grow spinner-grow-sm" style={{ width: "8px", height: "8px" }} />
-              Cloud API Connected
+            <span className="sc-status-pill sc-status-online">
+              <span aria-hidden="true">●</span>
+              <span>Cloud API Connected</span>
             </span>
           )}
           {backendOnline === "waking" && (
-            <span className="badge text-bg-info d-inline-flex align-items-center gap-1.5 px-2.5 py-1.5 shadow-xs">
-              ⏳ Waking up backend...
+            <span className="sc-status-pill sc-status-waking">
+              <span
+                className="spinner-border spinner-border-sm"
+                style={{ width: "10px", height: "10px", borderWidth: "1.5px" }}
+                aria-hidden="true"
+              />
+              <span>Waking backend...</span>
             </span>
           )}
           {backendOnline === false && (
-            <span className="badge text-bg-warning d-inline-flex align-items-center gap-1.5 px-2.5 py-1.5 shadow-xs">
-              Local Mode
+            <span className="sc-status-pill sc-status-offline">
+              <span aria-hidden="true">○</span>
+              <span>Local Mode</span>
             </span>
           )}
           {backendOnline === null && (
-            <span className="badge text-bg-secondary px-2.5 py-1.5">Connecting...</span>
+            <span className="sc-status-pill sc-status-waking">Connecting...</span>
           )}
         </div>
       </div>
 
-      <div className="card-body p-4">
-        {/* Mode Selector Tabs */}
-        <ul className="nav nav-pills mb-3 flex-wrap gap-1" role="tablist">
-          <li className="nav-item" role="presentation">
+      {/* Main Workspace Card */}
+      <div className="sc-card p-4">
+        {/* Segmented Mode Control */}
+        <div className="mb-4">
+          <div className="sc-segmented" role="tablist" aria-label="Import source">
             <button
               type="button"
-              className={`nav-link ${mode === "github" ? "active" : ""}`}
-              onClick={() => { setMode("github"); setStatus(null); }}
+              role="tab"
+              aria-selected={mode === "github"}
+              className={`sc-segmented-btn ${mode === "github" ? "active" : ""}`}
+              onClick={() => {
+                setMode("github");
+                setStatus(null);
+              }}
             >
-              🔗 Paste GitHub Repo URL
+              <Link2 size={14} aria-hidden="true" />
+              <span>GitHub Repo URL</span>
             </button>
-          </li>
-          <li className="nav-item" role="presentation">
             <button
               type="button"
-              className={`nav-link ${mode === "file" ? "active" : ""}`}
-              onClick={() => { setMode("file"); setStatus(null); }}
+              role="tab"
+              aria-selected={mode === "file"}
+              className={`sc-segmented-btn ${mode === "file" ? "active" : ""}`}
+              onClick={() => {
+                setMode("file");
+                setStatus(null);
+              }}
             >
-              📦 Project Archive (.zip / .py / .js)
+              <Archive size={14} aria-hidden="true" />
+              <span>Project Archive (.zip / .py / .js)</span>
             </button>
-          </li>
-          <li className="nav-item" role="presentation">
             <button
               type="button"
-              className={`nav-link ${mode === "code" ? "active" : ""}`}
-              onClick={() => { setMode("code"); setStatus(null); }}
+              role="tab"
+              aria-selected={mode === "code"}
+              className={`sc-segmented-btn ${mode === "code" ? "active" : ""}`}
+              onClick={() => {
+                setMode("code");
+                setStatus(null);
+              }}
             >
-              📝 Code Snippet
+              <Code2 size={14} aria-hidden="true" />
+              <span>Direct Code Editor</span>
             </button>
-          </li>
-        </ul>
+          </div>
+        </div>
 
         <form onSubmit={handleExtract} noValidate>
           {/* GitHub Repo URL Mode */}
           {mode === "github" && (
             <div className="mb-3">
-              <div className="row g-2">
+              <div className="row g-3">
                 <div className="col-12 col-md-8">
-                  <label htmlFor="github-repo-input" className="form-label fw-semibold">
+                  <label htmlFor="github-repo-input" className="form-label">
                     Public GitHub Repository URL
                   </label>
                   <input
                     id="github-repo-input"
                     type="url"
-                    className="form-control"
+                    className="form-control font-monospace"
                     placeholder="https://github.com/owner/fastapi-service"
                     value={githubUrl}
                     onChange={(e) => setGithubUrl(e.target.value)}
                   />
                 </div>
                 <div className="col-12 col-md-4">
-                  <label htmlFor="github-ref-input" className="form-label fw-semibold">
+                  <label htmlFor="github-ref-input" className="form-label">
                     Branch / Tag (Optional)
                   </label>
                   <input
                     id="github-ref-input"
                     type="text"
-                    className="form-control"
+                    className="form-control font-monospace"
                     placeholder="main"
                     value={githubRef}
                     onChange={(e) => setGithubRef(e.target.value)}
                   />
                 </div>
               </div>
-              <div className="form-text small mt-1">
-                Analyzes FastAPI, Flask, and Express.js repositories without executing your code (up to 10 MB).
+              <div className="form-text small mt-2">
+                Analyzes FastAPI, Flask, and Express.js repositories statically without executing your code (up to 10 MB).
               </div>
             </div>
           )}
@@ -321,23 +346,30 @@ export default function ProjectUploader({
           {/* File Upload Mode */}
           {mode === "file" && (
             <div className="mb-3">
-              <label htmlFor="project-file-input" className="form-label fw-semibold">
+              <label htmlFor="project-file-input" className="form-label">
                 Upload Project Archive (.zip) or API Route File (.py / .js / .ts)
               </label>
-              <div className="border border-2 border-dashed rounded p-4 text-center bg-light">
+              <div className="sc-dropzone p-4 text-center">
+                <div className="mb-2 text-secondary" aria-hidden="true">
+                  <UploadCloud size={26} strokeWidth={1.6} />
+                </div>
                 <input
                   id="project-file-input"
                   type="file"
                   accept=".zip,.py,.js,.ts"
-                  className="form-control mb-2"
+                  className="form-control mb-2 mx-auto"
+                  style={{ maxWidth: "460px" }}
                   onChange={handleFileSelected}
                 />
                 <div className="small text-muted">
-                  Drop a project .zip or single route file (max 10 MB). Analyzed statically — your code is never executed.
+                  Drop a project <code>.zip</code> or single route file (max 10 MB). Analyzed statically &mdash; your code is never executed.
                 </div>
                 {selectedFile && (
-                  <div className="mt-2 fw-semibold text-primary">
-                    ✓ Selected: {selectedFile.name} ({(selectedFile.size / 1024).toFixed(1)} KB)
+                  <div className="mt-2 small fw-semibold text-success d-inline-flex align-items-center gap-1">
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                    <span>
+                      Selected: {selectedFile.name} ({(selectedFile.size / 1024).toFixed(1)} KB)
+                    </span>
                   </div>
                 )}
               </div>
@@ -347,25 +379,27 @@ export default function ProjectUploader({
           {/* Code Editor Mode */}
           {mode === "code" && (
             <div className="mb-3">
-              <div className="d-flex justify-content-between align-items-center mb-1">
-                <label htmlFor="route-code-input" className="form-label fw-semibold mb-0">
-                  FastAPI Route Code Snippet
+              <div className="d-flex justify-content-between align-items-center mb-2">
+                <label htmlFor="route-code-input" className="form-label mb-0">
+                  Route Code Snippet (Python / Node.js)
                 </label>
                 <button
                   type="button"
-                  className="btn btn-sm btn-link text-decoration-none p-0"
+                  className="btn btn-sm btn-outline-secondary"
                   onClick={() => setCode(SAMPLE_FASTAPI_CODE)}
                 >
-                  Reset Sample Code
+                  <RotateCcw size={12} aria-hidden="true" />
+                  <span>Reset Sample</span>
                 </button>
               </div>
               <textarea
                 id="route-code-input"
-                className="form-control font-monospace"
-                rows={10}
+                className="form-control font-monospace sc-code-surface"
+                rows={11}
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 placeholder="from fastapi import FastAPI..."
+                spellCheck={false}
               />
             </div>
           )}
@@ -374,18 +408,29 @@ export default function ProjectUploader({
           <div className="d-flex justify-content-end gap-2 mt-4">
             <button
               type="submit"
-              className="btn btn-primary px-4 py-2 fw-semibold d-inline-flex align-items-center gap-2"
+              className="btn btn-primary px-4 py-2 fw-semibold"
               disabled={isLoading}
             >
-              {isLoading && <span className="spinner-border spinner-border-sm" role="status" />}
-              {isLoading ? "Running AST Analysis..." : "🚀 Run AST Extraction"}
+              {isLoading ? (
+                <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+              ) : (
+                <Play size={14} aria-hidden="true" />
+              )}
+              <span>{isLoading ? "Running AST Analysis..." : "Run AST Extraction"}</span>
             </button>
           </div>
         </form>
 
         {/* Status Alerts */}
         {status && (
-          <div className={`alert alert-${status.type} mt-4 mb-0 d-flex align-items-center gap-2`} role="alert">
+          <div
+            className={`alert alert-${status.type} mt-4 mb-0 d-flex align-items-center gap-2 small`}
+            role="alert"
+          >
+            {status.type === "success" && <CheckCircle2 size={15} className="flex-shrink-0" aria-hidden="true" />}
+            {status.type === "danger" && <AlertTriangle size={15} className="flex-shrink-0" aria-hidden="true" />}
+            {status.type === "warning" && <AlertTriangle size={15} className="flex-shrink-0" aria-hidden="true" />}
+            {status.type === "info" && <Info size={15} className="flex-shrink-0" aria-hidden="true" />}
             <span>{status.message}</span>
           </div>
         )}
@@ -394,78 +439,83 @@ export default function ProjectUploader({
         {metrics && (
           <div className="row g-3 mt-3">
             <div className="col-6 col-md-3">
-              <div className="p-3 bg-body-tertiary rounded border text-center">
-                <div className="text-muted small text-uppercase fw-semibold">Files Scanned</div>
-                <div className="h4 mb-0 fw-bold">{metrics.filesScanned}</div>
+              <div className="sc-metric-card text-center">
+                <div className="sc-metric-label justify-content-center">Files Scanned</div>
+                <div className="sc-metric-value">{metrics.filesScanned}</div>
               </div>
             </div>
             <div className="col-6 col-md-3">
-              <div className="p-3 bg-body-tertiary rounded border text-center">
-                <div className="text-muted small text-uppercase fw-semibold">Total LOC</div>
-                <div className="h4 mb-0 fw-bold">{metrics.totalLoc}</div>
+              <div className="sc-metric-card text-center">
+                <div className="sc-metric-label justify-content-center">Total LOC</div>
+                <div className="sc-metric-value">{metrics.totalLoc}</div>
               </div>
             </div>
             <div className="col-6 col-md-3">
-              <div className="p-3 bg-body-tertiary rounded border text-center">
-                <div className="text-muted small text-uppercase fw-semibold">Parse Duration</div>
-                <div className="h4 mb-0 fw-bold text-success">
+              <div className="sc-metric-card text-center">
+                <div className="sc-metric-label justify-content-center">Parse Duration</div>
+                <div className="sc-metric-value text-success">
                   {metrics.durationMs < 1 ? "< 1" : metrics.durationMs.toFixed(1)} ms
                 </div>
               </div>
             </div>
             <div className="col-6 col-md-3">
-              <div className="p-3 bg-body-tertiary rounded border text-center">
-                <div className="text-muted small text-uppercase fw-semibold">Endpoints</div>
-                <div className="h4 mb-0 fw-bold text-primary">{endpoints.length}</div>
+              <div className="sc-metric-card text-center">
+                <div className="sc-metric-label justify-content-center">Endpoints</div>
+                <div className="sc-metric-value text-primary">{endpoints.length}</div>
               </div>
             </div>
           </div>
         )}
 
-        {/* PRD Diagnostics Warnings */}
+        {/* Diagnostics Warnings */}
         {diagnostics.length > 0 && (
           <div className="mt-4">
-            <h3 className="h6 fw-bold text-warning-emphasis mb-2">
-              Diagnostics & Warnings ({diagnostics.length})
-            </h3>
+            <h2 className="h6 fw-bold text-warning mb-2 d-flex align-items-center gap-2">
+              <AlertTriangle size={15} aria-hidden="true" />
+              <span>Diagnostics &amp; Warnings ({diagnostics.length})</span>
+            </h2>
             <div className="list-group">
               {diagnostics.map((diag, idx) => (
                 <div key={idx} className="list-group-item list-group-item-warning">
                   <div className="d-flex w-100 justify-content-between align-items-center">
-                    <strong className="badge bg-warning text-dark font-monospace">{diag.code}</strong>
-                    <small className="text-muted">Line {diag.line || "N/A"}</small>
+                    <strong className="badge bg-warning font-monospace">{diag.code}</strong>
+                    <small className="text-muted sc-tabular-nums">Line {diag.line || "N/A"}</small>
                   </div>
                   <p className="mb-1 mt-1 small">{diag.message}</p>
-                  {diag.hint && <small className="text-muted fst-italic">💡 Hint: {diag.hint}</small>}
+                  {diag.hint && (
+                    <small className="text-secondary d-block">Hint: {diag.hint}</small>
+                  )}
                 </div>
               ))}
             </div>
           </div>
         )}
 
-        {/* Extracted Routes List */}
+        {/* Discovered Routes Preview */}
         {endpoints.length > 0 && (
           <section className="mt-4" aria-label="Extracted API routes">
             <div className="d-flex justify-content-between align-items-center mb-2">
-              <h3 className="h6 fw-bold mb-0">Discovered Routes ({endpoints.length})</h3>
-              <span className="badge bg-success-subtle text-success border border-success-subtle">
-                Ready for OpenAPI Export
+              <h2 className="h6 fw-bold mb-0 sc-tabular-nums">
+                Discovered Routes ({endpoints.length})
+              </h2>
+              <span className="badge bg-success-subtle text-success border border-success-subtle py-1 px-2">
+                Ready for Review
               </span>
             </div>
-            <ul className="list-group shadow-xs">
+            <ul className="list-group">
               {endpoints.map((ep, idx) => (
                 <li
                   key={`${ep.method}-${ep.path}-${idx}`}
-                  className="list-group-item d-flex align-items-center justify-content-between font-monospace"
+                  className="list-group-item d-flex align-items-center justify-content-between gap-2 font-monospace route-row"
                 >
-                  <div className="d-flex align-items-center gap-2">
-                    <span className={`badge ${getMethodBadgeClass(ep.method)} px-2 py-1`}>
+                  <div className="d-flex align-items-center gap-2 min-width-0">
+                    <span className={`badge ${getMethodBadgeClass(ep.method)}`}>
                       {(ep.method || "").toUpperCase()}
                     </span>
-                    <span className="fw-semibold text-break">{ep.path}</span>
+                    <span className="fw-semibold text-break small">{ep.path}</span>
                   </div>
                   {ep.operation_id && (
-                    <span className="badge bg-light text-dark border font-monospace small">
+                    <span className="badge bg-secondary border font-monospace small text-truncate" style={{ maxWidth: "220px" }}>
                       {ep.operation_id}
                     </span>
                   )}

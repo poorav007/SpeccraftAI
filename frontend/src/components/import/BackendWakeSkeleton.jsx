@@ -1,4 +1,5 @@
 import React from "react";
+import { Radio } from "lucide-react";
 
 /**
  * Accessible Screen 1 shimmer skeleton displayed while the Render free-tier
@@ -12,25 +13,24 @@ export default function BackendWakeSkeleton({ elapsedSeconds = 0, maxWaitSeconds
 
   return (
     <div
-      className="card shadow-sm border-0"
+      className="sc-card overflow-hidden"
       role="status"
       aria-live="polite"
       aria-busy="true"
     >
-      <div className="card-header bg-body-tertiary d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
-        <div className="d-flex align-items-center gap-2">
-          <span
-            className="spinner-border spinner-border-sm text-primary"
-            aria-hidden="true"
-          />
+      <div className="card-header d-flex flex-wrap justify-content-between align-items-center gap-3 p-4">
+        <div className="d-flex align-items-center gap-3">
+          <div className="sc-brand-mark" style={{ width: "34px", height: "34px" }} aria-hidden="true">
+            <Radio size={17} />
+          </div>
           <div>
-            <h2 className="h5 mb-0 fw-bold">Waking up SpecCraft Cloud API...</h2>
-            <small className="text-muted">
+            <h1 className="h5 mb-1 fw-bold">Waking up SpecCraft Cloud API...</h1>
+            <p className="text-secondary small mb-0">
               Connecting to <code>speccraftai.onrender.com</code> &mdash; free-tier cold starts typically take 25&ndash;45s.
-            </small>
+            </p>
           </div>
         </div>
-        <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle font-monospace py-1 px-2">
+        <span className="sc-status-pill sc-status-waking sc-tabular-nums">
           {clampedElapsed}s / {maxWaitSeconds}s
         </span>
       </div>
@@ -38,7 +38,8 @@ export default function BackendWakeSkeleton({ elapsedSeconds = 0, maxWaitSeconds
       <div className="card-body p-4">
         <div
           className="progress mb-4"
-          style={{ height: "6px" }}
+          style={{ height: "6px", backgroundColor: "var(--sc-elevated)" }}
+          role="progressbar"
           aria-label="Backend startup retry window"
           aria-valuenow={progressPct}
           aria-valuemin={0}
@@ -73,4 +74,3 @@ export default function BackendWakeSkeleton({ elapsedSeconds = 0, maxWaitSeconds
     </div>
   );
 }
-

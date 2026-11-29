@@ -1,15 +1,28 @@
 import React, { useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  Code2,
+  Columns2,
+  Copy,
+  Download,
+  RefreshCw,
+} from "lucide-react";
 import SwaggerPreview from "../components/viewer/SwaggerPreview.jsx";
 import ValidationPanel from "../components/viewer/ValidationPanel.jsx";
 import { generateOpenApiSpec, validateOpenApiSpec } from "../services/apiClient.js";
 
 /**
- * Screen 3: Interactive Swagger UI Preview & Live Specification Editor.
+ * Screen 3: Interactive Scalar/Swagger Preview & Split-Pane Live Spec Editor.
  */
 export default function SpecificationEditorPage({
   endpoints = [],
   schemas = {},
   initialSpec = null,
+  theme = "dark",
   onSaveSpec,
   onNavigate,
 }) {
@@ -22,7 +35,6 @@ export default function SpecificationEditorPage({
   const [isValidating, setIsValidating] = useState(false);
   const [toast, setToast] = useState(null);
 
-  // Initialize from initialSpec if present
   useEffect(() => {
     if (initialSpec) {
       if (typeof initialSpec === "object") {
@@ -34,12 +46,10 @@ export default function SpecificationEditorPage({
           const parsed = JSON.parse(initialSpec);
           setSpecObject(parsed);
         } catch {
-          // YAML string
           setSpecObject(null);
         }
       }
     } else if (endpoints.length > 0 && !specObject) {
-      // Auto-generate if endpoints exist
       triggerGenerate("json");
     }
   }, [initialSpec, endpoints]);
@@ -114,7 +124,7 @@ export default function SpecificationEditorPage({
         setSpecObject(parsed);
         onSaveSpec?.(parsed, "json");
       } catch {
-        // Syntax in progress; don't crash
+        // Syntax in progress; preserve editor input cleanly
       }
     } else {
       onSaveSpec?.(nextVal, "yaml");
@@ -148,73 +158,112 @@ export default function SpecificationEditorPage({
     showToast(`Downloaded openapi_spec.${format}`);
   }
 
+  const errorCount = validationReport?.errors?.length ?? 0;
+
   return (
-    <div className="py-2">
-      {/* Top Header */}
-      <div className="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-3">
+    <div>
+      {/* Studio Page Header */}
+      <div className="sc-page-header">
         <div>
-          <h2 className="h4 mb-1 fw-bold">Screen 3: Swagger UI Preview & Spec Editor</h2>
-          <p className="text-muted small mb-0">
-            Interactive OpenAPI 3.0 documentation preview, real-time schema validation, and live YAML/JSON editing.
+          <h1 className="sc-page-title">Spec Editor &amp; Live Preview</h1>
+          <p className="sc-page-subtitle">
+            Edit OpenAPI 3.0 JSON/YAML with live Scalar &amp; Swagger documentation preview and real-time schema checks.
           </p>
         </div>
 
-        {/* View Mode & Format Controls */}
+        {/* Elva-style Validation Pill + Controls */}
         <div className="d-flex flex-wrap align-items-center gap-2">
-          {/* Format Toggle */}
-          <div className="btn-group btn-group-sm" role="group" aria-label="Format toggle">
+          {/* Top-right Validation Error Count Pill */}
+          {validationReport && (
+            <span
+              className={`sc-status-pill ${
+                validationReport.is_valid ? "sc-status-online" : "sc-status-offline"
+              }`}
+              style={
+                !validationReport.is_valid
+                  ? {
+                      background: "var(--sc-breaking-bg)",
+                      color: "var(--sc-breaking)",
+                      borderColor: "var(--sc-delete-border)",
+                    }
+                  : undefined
+              }
+            >
+              {validationReport.is_valid ? (
+                <CheckCircle2 size={12} aria-hidden="true" />
+              ) : (
+                <AlertTriangle size={12} aria-hidden="true" />
+              )}
+              <span>
+                {validationReport.is_valid
+                  ? "0 Errors"
+                  : `${errorCount} Error${errorCount === 1 ? "" : "s"}`}
+              </span>
+            </span>
+          )}
+
+          {/* Format Segmented Toggle */}
+          <div className="sc-segmented" role="group" aria-label="Specification format">
             <button
               type="button"
-              className={`btn ${format === "json" ? "btn-dark fw-bold" : "btn-outline-secondary"}`}
+              className={`sc-segmented-btn ${format === "json" ? "active" : ""}`}
+              aria-pressed={format === "json"}
               onClick={() => handleFormatChange("json")}
             >
               JSON
             </button>
             <button
               type="button"
-              className={`btn ${format === "yaml" ? "btn-dark fw-bold" : "btn-outline-secondary"}`}
+              className={`sc-segmented-btn ${format === "yaml" ? "active" : ""}`}
+              aria-pressed={format === "yaml"}
               onClick={() => handleFormatChange("yaml")}
             >
               YAML
             </button>
           </div>
 
-          {/* View Mode Tabs */}
-          <div className="btn-group btn-group-sm" role="group" aria-label="View mode">
+          {/* View Mode Segmented Tabs */}
+          <div className="sc-segmented" role="group" aria-label="Workspace view mode">
             <button
               type="button"
-              className={`btn ${viewMode === "split" ? "btn-primary" : "btn-outline-secondary"}`}
+              className={`sc-segmented-btn ${viewMode === "split" ? "active" : ""}`}
+              aria-pressed={viewMode === "split"}
               onClick={() => setViewMode("split")}
-              title="Split View (Editor + Swagger UI)"
+              title="Split View (Editor + Interactive Preview)"
             >
-              ⚡ Split View
+              <Columns2 size={13} aria-hidden="true" />
+              <span>Split View</span>
             </button>
             <button
               type="button"
-              className={`btn ${viewMode === "swagger" ? "btn-primary" : "btn-outline-secondary"}`}
+              className={`sc-segmented-btn ${viewMode === "swagger" ? "active" : ""}`}
+              aria-pressed={viewMode === "swagger"}
               onClick={() => setViewMode("swagger")}
-              title="Swagger UI Fullscreen"
+              title="Interactive Reference Fullscreen"
             >
-              📖 Swagger UI
+              <BookOpen size={13} aria-hidden="true" />
+              <span>Preview</span>
             </button>
             <button
               type="button"
-              className={`btn ${viewMode === "editor" ? "btn-primary" : "btn-outline-secondary"}`}
+              className={`sc-segmented-btn ${viewMode === "editor" ? "active" : ""}`}
+              aria-pressed={viewMode === "editor"}
               onClick={() => setViewMode("editor")}
-              title="Raw Code Editor Fullscreen"
+              title="Code Editor Fullscreen"
             >
-              💻 Code Editor
+              <Code2 size={13} aria-hidden="true" />
+              <span>Code Editor</span>
             </button>
           </div>
 
-          {/* Actions */}
           <button
             type="button"
             className="btn btn-sm btn-outline-primary"
             onClick={() => triggerGenerate(format)}
             disabled={isGenerating}
           >
-            {isGenerating ? "Generating..." : "🔄 Regenerate Spec"}
+            <RefreshCw size={13} aria-hidden="true" />
+            <span>{isGenerating ? "Generating..." : "Regenerate"}</span>
           </button>
 
           <button
@@ -222,19 +271,21 @@ export default function SpecificationEditorPage({
             className="btn btn-sm btn-outline-secondary"
             onClick={handleCopy}
             disabled={!rawText}
-            title="Copy spec to clipboard"
+            title="Copy specification to clipboard"
           >
-            📋 Copy
+            <Copy size={13} aria-hidden="true" />
+            <span>Copy</span>
           </button>
 
           <button
             type="button"
-            className="btn btn-sm btn-success"
+            className="btn btn-sm btn-primary"
             onClick={handleDownload}
             disabled={!rawText}
             title="Download OpenAPI specification"
           >
-            ⬇️ Download {format.toUpperCase()}
+            <Download size={13} aria-hidden="true" />
+            <span>Download {format.toUpperCase()}</span>
           </button>
         </div>
       </div>
@@ -245,13 +296,13 @@ export default function SpecificationEditorPage({
           className={`alert ${
             toast.type === "warning" ? "alert-warning" : "alert-success"
           } alert-dismissible fade show py-2 px-3 small mb-3`}
-          role="alert"
+          role="status"
         >
           {toast.message}
           <button
             type="button"
             className="btn-close py-2"
-            aria-label="Close"
+            aria-label="Close notification"
             onClick={() => setToast(null)}
           />
         </div>
@@ -264,85 +315,90 @@ export default function SpecificationEditorPage({
         onRevalidate={() => triggerValidate()}
       />
 
-      {/* Main Workspace Display */}
+      {/* Fullscreen Interactive Preview */}
       {viewMode === "swagger" && (
         <SwaggerPreview
-          spec={specObject}
+          spec={specObject || (rawText.trim() ? rawText : null)}
           onGenerateSpec={() => triggerGenerate("json")}
           height="800px"
+          theme={theme}
+          showSidebar={true}
         />
       )}
 
+      {/* Fullscreen Code Editor */}
       {viewMode === "editor" && (
-        <div className="card shadow-sm border-0">
-          <div className="card-header bg-light d-flex justify-content-between align-items-center py-2 px-3 small">
-            <span className="fw-semibold">
+        <div className="sc-card overflow-hidden">
+          <div
+            className="px-3 py-2 border-bottom d-flex justify-content-between align-items-center small"
+            style={{ background: "var(--sc-elevated)" }}
+          >
+            <label htmlFor="spec-fullscreen-editor" className="fw-semibold mb-0">
               OpenAPI 3.0.3 Source ({format.toUpperCase()})
-            </span>
-            <span className="text-muted">
+            </label>
+            <span className="text-muted sc-tabular-nums">
               {rawText ? `${rawText.split("\n").length} lines` : "Empty"}
             </span>
           </div>
-          <div className="card-body p-0">
-            <textarea
-              className="form-control font-monospace border-0 rounded-0"
-              style={{
-                minHeight: "650px",
-                fontSize: "13px",
-                backgroundColor: "#1e1e1e",
-                color: "#d4d4d4",
-                lineHeight: "1.5",
-                resize: "vertical",
-              }}
-              value={rawText}
-              onChange={handleTextChange}
-              placeholder="// OpenAPI specification will appear here..."
-              spellCheck={false}
-            />
-          </div>
+          <textarea
+            id="spec-fullscreen-editor"
+            className="form-control font-monospace border-0 rounded-0 sc-code-surface p-3"
+            style={{
+              minHeight: "650px",
+              fontSize: "13px",
+              lineHeight: "1.55",
+              resize: "vertical",
+            }}
+            value={rawText}
+            onChange={handleTextChange}
+            placeholder="// OpenAPI specification will appear here..."
+            spellCheck={false}
+          />
         </div>
       )}
 
+      {/* Split-Pane Studio */}
       {viewMode === "split" && (
         <div className="row g-3">
           {/* Left: Code Editor */}
           <div className="col-12 col-xl-5">
-            <div className="card shadow-sm border-0 h-100">
-              <div className="card-header bg-light d-flex justify-content-between align-items-center py-2 px-3 small">
-                <span className="fw-semibold">
+            <div className="sc-card overflow-hidden h-100 d-flex flex-column">
+              <div
+                className="px-3 py-2 border-bottom d-flex justify-content-between align-items-center small"
+                style={{ background: "var(--sc-elevated)" }}
+              >
+                <label htmlFor="spec-split-editor" className="fw-semibold mb-0">
                   Live Spec Editor ({format.toUpperCase()})
-                </span>
-                <span className="text-muted small">
+                </label>
+                <span className="text-muted small sc-tabular-nums">
                   {rawText ? `${rawText.split("\n").length} lines` : "Empty"}
                 </span>
               </div>
-              <div className="card-body p-0">
-                <textarea
-                  className="form-control font-monospace border-0 rounded-0"
-                  style={{
-                    minHeight: "650px",
-                    height: "100%",
-                    fontSize: "12px",
-                    backgroundColor: "#1e1e1e",
-                    color: "#d4d4d4",
-                    lineHeight: "1.5",
-                    resize: "none",
-                  }}
-                  value={rawText}
-                  onChange={handleTextChange}
-                  placeholder="// OpenAPI specification will appear here..."
-                  spellCheck={false}
-                />
-              </div>
+              <textarea
+                id="spec-split-editor"
+                className="form-control font-monospace border-0 rounded-0 sc-code-surface flex-grow-1 p-3"
+                style={{
+                  minHeight: "650px",
+                  fontSize: "12.5px",
+                  lineHeight: "1.55",
+                  resize: "none",
+                }}
+                value={rawText}
+                onChange={handleTextChange}
+                placeholder="// OpenAPI specification will appear here..."
+                spellCheck={false}
+              />
             </div>
           </div>
 
-          {/* Right: Swagger UI Preview */}
+          {/* Right: Live Interactive Reference Preview */}
           <div className="col-12 col-xl-7">
             <SwaggerPreview
-              spec={specObject}
+              spec={specObject || (rawText.trim() ? rawText : null)}
               onGenerateSpec={() => triggerGenerate("json")}
               height="700px"
+              theme={theme}
+              showSidebar={false}
             />
           </div>
         </div>
@@ -355,7 +411,8 @@ export default function SpecificationEditorPage({
           className="btn btn-sm btn-outline-secondary"
           onClick={() => onNavigate?.("analysis")}
         >
-          ← Back to AST Analysis (Screen 2)
+          <ArrowLeft size={14} aria-hidden="true" />
+          <span>Back to AST Analysis</span>
         </button>
 
         <button
@@ -363,10 +420,10 @@ export default function SpecificationEditorPage({
           className="btn btn-sm btn-primary"
           onClick={() => onNavigate?.("diff")}
         >
-          Proceed to Spec Diff (Screen 4) →
+          <span>Proceed to Spec Diff</span>
+          <ArrowRight size={14} aria-hidden="true" />
         </button>
       </div>
     </div>
   );
 }
-
