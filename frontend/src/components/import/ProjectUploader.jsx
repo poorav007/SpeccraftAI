@@ -2,21 +2,25 @@ import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Archive,
+  ArrowRight,
   CheckCircle2,
   Code2,
   Info,
   Link2,
   Play,
   RotateCcw,
+  Sparkles,
   UploadCloud,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   checkBackendHealth,
+  enrichEndpointDocs,
   parseCodeSnippet,
   parseGithubRepo,
   uploadAndParseArchive,
 } from "../../services/apiClient.js";
+import { bulkEnrichEndpoints } from "../../utils/aiHelpers.js";
 import { parseRouteCode } from "../../utils/parser.js";
 import { getMethodBadgeClass } from "../../utils/routeHelpers.js";
 
@@ -62,6 +66,8 @@ export default function ProjectUploader({
   const [metrics, setMetrics] = useState(null);
   const [diagnostics, setDiagnostics] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [autoEnrich, setAutoEnrich] = useState(false);
+  const [enrichProgress, setEnrichProgress] = useState(null);
   const [status, setStatus] = useState(null);
   const [localBackendOnline, setLocalBackendOnline] = useState(null); // true, false, 'waking', or null
 
@@ -159,8 +165,21 @@ export default function ProjectUploader({
           }
         }
 
+        let finalEndpoints = extractedData.endpoints || [];
+        if (autoEnrich && finalEndpoints.length > 0) {
+          setEnrichProgress({ completed: 0, total: finalEndpoints.length });
+          const enrichRes = await bulkEnrichEndpoints({
+            endpoints: finalEndpoints,
+            enrichFn: enrichEndpointDocs,
+            concurrency: 2,
+            onProgress: ({ completed, total }) => setEnrichProgress({ completed, total }),
+          });
+          finalEndpoints = enrichRes.updatedEndpoints;
+          setEnrichProgress(null);
+        }
+
         // Set state from backend response
-        setEndpoints(extractedData.endpoints || []);
+        setEndpoints(finalEndpoints);
         setDiagnostics(extractedData.diagnostics || []);
         setMetrics({
           filesScanned: extractedData.files_scanned,
@@ -171,7 +190,7 @@ export default function ProjectUploader({
 
         // Pass up for localStorage persistence
         onParseSuccess?.({
-          endpoints: extractedData.endpoints || [],
+          endpoints: finalEndpoints,
           openApiSpec: null,
           schemas: extractedData.schemas || {},
           diagnostics: extractedData.diagnostics || [],
@@ -183,7 +202,11 @@ export default function ProjectUploader({
           },
         });
 
-        const okMsg = `Discovered ${extractedData.endpoints.length} endpoint(s) across ${extractedData.files_scanned} file(s) in ${extractedData.parse_duration_ms.toFixed(1)} ms.`;
+        const draftCount = finalEndpoints.filter((ep) => ep._aiDrafted).length;
+        const okMsg =
+          draftCount > 0
+            ? `Discovered ${finalEndpoints.length} endpoint(s) and AI-drafted ${draftCount} doc(s) for review.`
+            : `Discovered ${finalEndpoints.length} endpoint(s) across ${extractedData.files_scanned} file(s) in ${extractedData.parse_duration_ms.toFixed(1)} ms.`;
         setStatus({ type: "success", message: okMsg });
         toast.success(okMsg);
       } else {
@@ -193,7 +216,16 @@ export default function ProjectUploader({
           throw new Error(localRes.error);
         }
 
-        setEndpoints(localRes.endpoints);
+        let finalEndpoints = localRes.endpoints;
+        if (autoEnrich && finalEndpoints.length > 0) {
+          const enrichRes = await bulkEnrichEndpoints({
+            endpoints: finalEndpoints,
+            concurrency: 2,
+          });
+          finalEndpoints = enrichRes.updatedEndpoints;
+        }
+
+        setEndpoints(finalEndpoints);
         setMetrics({
           filesScanned: 1,
           totalLoc: code.split("\n").length,
@@ -201,11 +233,11 @@ export default function ProjectUploader({
           engine: "Client-side Regex Fallback",
         });
 
-        onParseSuccess?.(localRes);
+        onParseSuccess?.({ ...localRes, endpoints: finalEndpoints });
 
         setStatus({
           type: "warning",
-          message: `Backend API offline. Extracted ${localRes.endpoints.length} route(s) via client fallback in ${localRes.parseTimeMs} ms.`,
+          message: `Backend API offline. Extracted ${finalEndpoints.length} route(s) via client fallback in ${localRes.parseTimeMs} ms.`,
         });
       }
     } catch (err) {
@@ -404,8 +436,29 @@ export default function ProjectUploader({
             </div>
           )}
 
-          {/* Action Bar */}
-          <div className="d-flex justify-content-end gap-2 mt-4">
+          {/* Action Bar + Auto-Enrich Toggle */}
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4 pt-3 border-top">
+            <div className="form-check form-switch mb-0 d-flex align-items-center gap-2">
+              <input
+                id="auto-enrich-toggle"
+                className="form-check-input"
+                type="checkbox"
+                checked={autoEnrich}
+                onChange={(e) => setAutoEnrich(e.target.checked)}
+                disabled={isLoading}
+              />
+              <label
+                htmlFor="auto-enrich-toggle"
+                className="form-check-label small fw-medium text-secondary d-inline-flex align-items-center gap-1"
+              >
+                <Sparkles size={13} className="text-primary" aria-hidden="true" />
+                <span>Auto-Enrich Docs with AI after extraction</span>
+                <span className="badge bg-secondary border ms-1" style={{ fontSize: "10px" }}>
+                  AI-drafted (Review)
+                </span>
+              </label>
+            </div>
+
             <button
               type="submit"
               className="btn btn-primary px-4 py-2 fw-semibold"
@@ -416,7 +469,13 @@ export default function ProjectUploader({
               ) : (
                 <Play size={14} aria-hidden="true" />
               )}
-              <span>{isLoading ? "Running AST Analysis..." : "Run AST Extraction"}</span>
+              <span>
+                {enrichProgress
+                  ? `AI Drafting (${enrichProgress.completed}/${enrichProgress.total})...`
+                  : isLoading
+                  ? "Running AST Analysis..."
+                  : "Run AST Extraction"}
+              </span>
             </button>
           </div>
         </form>
@@ -514,16 +573,41 @@ export default function ProjectUploader({
                     </span>
                     <span className="fw-semibold text-break small">{ep.path}</span>
                   </div>
-                  {ep.operation_id && (
-                    <span className="badge bg-secondary border font-monospace small text-truncate" style={{ maxWidth: "220px" }}>
-                      {ep.operation_id}
-                    </span>
-                  )}
+                  <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                    {ep._aiDrafted && (
+                      <span className="badge bg-info-subtle text-info border border-info-subtle small">
+                        AI-drafted (Review)
+                      </span>
+                    )}
+                    {ep.operation_id && (
+                      <span className="badge bg-secondary border font-monospace small text-truncate" style={{ maxWidth: "220px" }}>
+                        {ep.operation_id}
+                      </span>
+                    )}
+                  </div>
                 </li>
               ))}
             </ul>
           </section>
         )}
+      </div>
+
+      {/* Sleek 1-Line 3-Step AI Capability Strip */}
+      <div className="sc-ai-strip" aria-label="SpecCraft AI Workflow">
+        <span className="sc-ai-strip-step">
+          <span className="sc-ai-strip-num" aria-hidden="true">1</span>
+          <span>Static AST Extraction</span>
+        </span>
+        <ArrowRight size={13} className="text-muted d-none d-sm-inline" aria-hidden="true" />
+        <span className="sc-ai-strip-step">
+          <span className="sc-ai-strip-num" aria-hidden="true">2</span>
+          <span>AI Doc &amp; Schema Enrichment</span>
+        </span>
+        <ArrowRight size={13} className="text-muted d-none d-sm-inline" aria-hidden="true" />
+        <span className="sc-ai-strip-step">
+          <span className="sc-ai-strip-num" aria-hidden="true">3</span>
+          <span>AI Breaking-Change Review Cards</span>
+        </span>
       </div>
     </div>
   );

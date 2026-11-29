@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -7,10 +7,14 @@ import {
   Code2,
   GitBranch,
   Layers,
+  Sparkles,
+  X,
 } from "lucide-react";
 import MetadataEditor from "../components/analysis/MetadataEditor.jsx";
 import ParameterInspector from "../components/analysis/ParameterInspector.jsx";
 import RouteTable from "../components/analysis/RouteTable.jsx";
+import { enrichEndpointDocs } from "../services/apiClient.js";
+import { bulkEnrichEndpoints, getUndocumentedEndpoints } from "../utils/aiHelpers.js";
 
 /**
  * Screen 2: AST Analysis & Route Review Page.
@@ -23,6 +27,7 @@ export default function AstAnalysisPage({
   orphanedOverlayKeys = [],
   onDismissOrphanedKey,
   onUpdateEndpoint,
+  onBulkUpdateEndpoints,
   onNavigate,
 }) {
   const [inspectingEndpoint, setInspectingEndpoint] = useState(null);
@@ -30,7 +35,55 @@ export default function AstAnalysisPage({
   const [editingEndpoint, setEditingEndpoint] = useState(null);
   const [lastEditingEndpoint, setLastEditingEndpoint] = useState(null);
   const [saveToast, setSaveToast] = useState(null);
+  const [bulkEnriching, setBulkEnriching] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState({ completed: 0, total: 0 });
   const openerRef = useRef(null);
+  const bulkAbortRef = useRef(null);
+
+  useEffect(() => () => bulkAbortRef.current?.abort(), []);
+
+  const undocumentedCount = useMemo(
+    () => getUndocumentedEndpoints(endpoints).length,
+    [endpoints]
+  );
+
+  async function handleBulkEnrich() {
+    if (bulkEnriching || undocumentedCount === 0) return;
+    bulkAbortRef.current?.abort();
+    const controller = new AbortController();
+    bulkAbortRef.current = controller;
+
+    setBulkEnriching(true);
+    setBulkProgress({ completed: 0, total: undocumentedCount });
+
+    const res = await bulkEnrichEndpoints({
+      endpoints,
+      enrichFn: enrichEndpointDocs,
+      concurrency: 2,
+      signal: controller.signal,
+      onProgress: ({ completed, total }) => setBulkProgress({ completed, total }),
+    });
+
+    setBulkEnriching(false);
+    bulkAbortRef.current = null;
+
+    if (res.enrichedCount > 0) {
+      onBulkUpdateEndpoints?.(res.updatedEndpoints);
+      setSaveToast(
+        res.cancelled
+          ? `Cancelled bulk enrichment. Saved ${res.enrichedCount} AI-drafted route(s) for review.`
+          : `AI-drafted documentation for ${res.enrichedCount} route(s). Review & accept in Metadata Editor.`
+      );
+      setTimeout(() => setSaveToast(null), 5000);
+    } else if (res.cancelled) {
+      setSaveToast("Bulk AI enrichment cancelled.");
+      setTimeout(() => setSaveToast(null), 3000);
+    }
+  }
+
+  function handleCancelBulkEnrich() {
+    bulkAbortRef.current?.abort();
+  }
 
   function restoreOpenerFocus() {
     const opener = openerRef.current;
@@ -78,6 +131,36 @@ export default function AstAnalysisPage({
           </p>
         </div>
         <div className="d-flex align-items-center gap-2 flex-wrap">
+          {undocumentedCount > 0 && !bulkEnriching && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={handleBulkEnrich}
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              <span>Enrich All Undocumented Routes ({undocumentedCount})</span>
+            </button>
+          )}
+          {bulkEnriching && (
+            <div className="d-inline-flex align-items-center gap-2">
+              <span className="sc-status-pill sc-status-waking sc-tabular-nums" role="status">
+                <span
+                  className="spinner-border spinner-border-sm"
+                  style={{ width: "11px", height: "11px", borderWidth: "1.5px" }}
+                  aria-hidden="true"
+                />
+                <span>Enriching {bulkProgress.completed}/{bulkProgress.total}...</span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-danger"
+                onClick={handleCancelBulkEnrich}
+              >
+                <X size={13} aria-hidden="true" />
+                <span>Cancel</span>
+              </button>
+            </div>
+          )}
           {onNavigate && (
             <button
               type="button"
@@ -91,7 +174,7 @@ export default function AstAnalysisPage({
           {endpoints.length > 0 && onNavigate && (
             <button
               type="button"
-              className="btn btn-sm btn-primary"
+              className="btn btn-sm btn-outline-primary"
               onClick={() => onNavigate("editor")}
             >
               <span>Proceed to Spec Editor</span>

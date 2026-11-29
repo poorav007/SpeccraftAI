@@ -1512,3 +1512,107 @@ details > summary {
     border: 1px solid CanvasText !important;
   }
 }
+
+/* ============================================================
+   AI STUDIO ADDITIONS: 3-Step Strip & Border Beam Input
+   ============================================================ */
+
+.sc-ai-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 10px 16px;
+  margin-top: 14px;
+  background: var(--sc-surface);
+  border: 1px solid var(--sc-border);
+  border-radius: var(--sc-radius-md);
+  font-size: 12px;
+  color: var(--sc-text-secondary);
+}
+
+.sc-ai-strip-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+}
+
+.sc-ai-strip-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--sc-accent-subtle);
+  color: var(--sc-accent-text-ui);
+  border: 1px solid var(--sc-post-border);
+  font-family: var(--sc-font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+@keyframes sc-border-beam-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.sc-border-beam-wrap {
+  position: relative;
+  border-radius: var(--sc-radius-md);
+  padding: 1.5px;
+  background: var(--sc-border);
+  overflow: hidden;
+  transition: background-color 180ms ease;
+}
+
+.sc-border-beam-wrap::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 200%;
+  aspect-ratio: 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg 260deg,
+    var(--sc-accent) 310deg,
+    #818cf8 340deg,
+    transparent 360deg
+  );
+  opacity: 0;
+  transform: translate(-50%, -50%) rotate(0deg);
+  transition: opacity 200ms var(--ease-out);
+  pointer-events: none;
+}
+
+.sc-border-beam-wrap:focus-within::before,
+.sc-border-beam-wrap[data-loading="true"]::before {
+  opacity: 1;
+  animation: sc-border-beam-spin 2.4s linear infinite;
+}
+
+.sc-border-beam-inner {
+  position: relative;
+  z-index: 1;
+  background: var(--sc-input);
+  border-radius: calc(var(--sc-radius-md) - 1.5px);
+}
+
+.sc-border-beam-inner .form-control:focus {
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-border-beam-wrap:focus-within::before,
+  .sc-border-beam-wrap[data-loading="true"]::before {
+    animation: none;
+    background: var(--sc-accent);
+  }
+}

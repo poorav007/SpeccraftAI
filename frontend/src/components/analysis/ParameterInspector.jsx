@@ -281,7 +281,8 @@ export default function ParameterInspector({
                         <td className="text-end">
                           <button
                             type="button"
-                            className="btn btn-outline-primary btn-sm py-1 px-2"
+                            className="btn btn-outline-primary btn-sm py-1 px-2 rounded-pill"
+                            style={{ fontSize: "11px" }}
                             disabled={explainingKey === p.name}
                             onClick={() =>
                               handleExplainField({
@@ -292,13 +293,10 @@ export default function ParameterInspector({
                                 existing_description: p.description || null,
                               })
                             }
-                            aria-label={`Explain parameter ${p.name}`}
+                            aria-label={`Explain parameter ${p.name} with AI`}
                           >
-                            {explainingKey === p.name ? (
-                              "..."
-                            ) : (
-                              <Sparkles size={12} aria-hidden="true" />
-                            )}
+                            <Sparkles size={11} aria-hidden="true" />
+                            <span>{explainingKey === p.name ? "Explaining..." : "Explain with AI"}</span>
                           </button>
                         </td>
                       </tr>
@@ -363,7 +361,8 @@ export default function ParameterInspector({
                             <td className="text-end">
                               <button
                                 type="button"
-                                className="btn btn-outline-primary btn-sm py-1 px-2"
+                                className="btn btn-outline-primary btn-sm py-1 px-2 rounded-pill"
+                                style={{ fontSize: "11px" }}
                                 disabled={explainingKey === field}
                                 onClick={() =>
                                   handleExplainField({
@@ -374,13 +373,10 @@ export default function ParameterInspector({
                                     existing_description: schema.description || null,
                                   })
                                 }
-                                aria-label={`Explain field ${field}`}
+                                aria-label={`Explain field ${field} with AI`}
                               >
-                                {explainingKey === field ? (
-                                  "..."
-                                ) : (
-                                  <Sparkles size={12} aria-hidden="true" />
-                                )}
+                                <Sparkles size={11} aria-hidden="true" />
+                                <span>{explainingKey === field ? "Explaining..." : "Explain with AI"}</span>
                               </button>
                             </td>
                           </tr>

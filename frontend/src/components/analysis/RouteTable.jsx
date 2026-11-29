@@ -296,6 +296,10 @@ export default function RouteTable({
                           <AlertTriangle size={11} aria-hidden="true" />
                           <span>{ep.warnings[0]?.code || "Warn"}</span>
                         </span>
+                      ) : ep._aiDrafted ? (
+                        <span className="badge bg-info-subtle text-info border border-info-subtle d-inline-flex align-items-center gap-1">
+                          <span>AI-drafted (Review)</span>
+                        </span>
                       ) : (
                         <span className="badge bg-success-subtle text-success border border-success-subtle d-inline-flex align-items-center gap-1">
                           <CheckCircle2 size={11} aria-hidden="true" />
