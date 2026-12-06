@@ -457,6 +457,27 @@ export async function explainSchemaField(fieldPayload, { signal } = {}) {
 }
 
 /**
+ * Contextual AI Assistant query (Tasks 3.1 / 3.2 / 3.5).
+ */
+export async function queryAiAssistant(contextPayload, { signal } = {}) {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE_URL}/ai/assistant`, {
+      method: "POST",
+      headers: buildAiHeaders(),
+      body: JSON.stringify(contextPayload),
+      signal,
+    });
+    const body = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: body.detail || `AI Assistant request failed (${res.status})` };
+    }
+    return { ok: true, data: body };
+  } catch (err) {
+    return { ok: false, aborted: err.name === "AbortError", error: err.message || "AI service unreachable." };
+  }
+}
+
+/**
  * Summarizes specification diff changes and returns mobile-ready cards array.
  */
 export async function summarizeSpecDiff(diffReport, { signal } = {}) {
@@ -577,6 +598,31 @@ export async function parseGithubRepo(repoUrl, ref = null, projectId = null, sig
       return { ok: false, aborted: true, error: "Import cancelled." };
     }
     return { ok: false, error: err.message || "Failed to import GitHub repository." };
+  }
+}
+
+/**
+ * Read-only GitHub PR / base-vs-head API contract comparison (Task 4.5).
+ */
+export async function compareGithubPr({ repoOrPrUrl, baseRef = "", headRef = "", prNumber = null } = {}) {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE_URL}/github/pr-compare`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repo_or_pr_url: repoOrPrUrl,
+        base_ref: baseRef || null,
+        head_ref: headRef || null,
+        pr_number: prNumber || null,
+      }),
+    }, 45000);
+    const body = await res.json();
+    if (!res.ok) {
+      return { ok: false, error: body.detail || `GitHub PR review failed (${res.status})` };
+    }
+    return { ok: true, result: body };
+  } catch (err) {
+    return { ok: false, error: err.message || "Failed to compare GitHub PR." };
   }
 }
 

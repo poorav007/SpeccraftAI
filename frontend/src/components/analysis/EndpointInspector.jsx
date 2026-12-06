@@ -19,6 +19,7 @@ import {
   isResponseForActiveEndpoint,
 } from "../../utils/aiHelpers.js";
 import { getMethodBadgeClass } from "../../utils/routeHelpers.js";
+import RuntimeVerifierPanel from "./RuntimeVerifierPanel.jsx";
 
 const INSPECTOR_TABS = [
   { id: "overview", label: "Overview" },
@@ -27,7 +28,26 @@ const INSPECTOR_TABS = [
   { id: "responses", label: "Responses" },
   { id: "auth", label: "Authentication" },
   { id: "source", label: "Source & AST" },
+  { id: "verify", label: "Verify Contract" },
 ];
+
+function getOriginMeta(endpoint) {
+  const origin =
+    endpoint?.provenance?.origin_type ||
+    (endpoint?._aiDrafted ? "ai-suggested" : endpoint?.source_file ? "code-derived" : "unknown");
+  switch (origin) {
+    case "code-derived":
+      return { label: "Code-derived", cls: "bg-primary-subtle text-primary border border-primary-subtle" };
+    case "human-authored":
+      return { label: "Human-authored", cls: "bg-success-subtle text-success border border-success-subtle" };
+    case "ai-suggested":
+      return { label: "AI-suggested", cls: "bg-info-subtle text-info-emphasis border border-info-subtle" };
+    case "fallback-derived":
+      return { label: "Fallback-derived", cls: "bg-warning-subtle text-warning-emphasis border border-warning-subtle" };
+    default:
+      return { label: "Origin unknown", cls: "bg-secondary-subtle text-secondary border border-secondary-subtle" };
+  }
+}
 
 function buildGithubSourceUrl(project, sourceFile, lineNumber) {
   if (!project?.origin || !project.origin.startsWith("https://github.com/")) return null;
@@ -128,6 +148,21 @@ export default function EndpointInspector({
   const specOperation = spec?.paths?.[endpoint.path]?.[(endpoint.method || "").toLowerCase()] || null;
   const authRequirements = endpoint.security || specOperation?.security || spec?.security || null;
   const githubSourceUrl = buildGithubSourceUrl(project, endpoint.source_file, endpoint.line_number);
+  const originMeta = getOriginMeta(endpoint);
+  const divergedFromCode = Boolean(endpoint?.provenance?.diverged_from_code);
+  const rawSnippet = endpoint?.provenance?.snippet_excerpt;
+  const snippetExcerpt = Array.isArray(rawSnippet)
+    ? rawSnippet
+        .map((item) =>
+          item && typeof item === "object"
+            ? `${item.line != null ? `${String(item.line).padStart(4, " ")} | ` : ""}${item.text ?? ""}`
+            : String(item ?? "")
+        )
+        .join("\n")
+    : typeof rawSnippet === "string"
+      ? rawSnippet
+      : "";
+  const extractionMethod = endpoint?.provenance?.extraction_method || null;
 
   return (
     <section className="sc-card overflow-hidden" aria-label={`Endpoint details for ${methodUpper} ${endpoint.path}`}>
@@ -139,6 +174,15 @@ export default function EndpointInspector({
             <code className="fw-bold text-break" style={{ fontSize: "14px", background: "transparent", padding: 0 }}>
               {endpoint.path}
             </code>
+            <span className={`badge ${originMeta.cls}`}>{originMeta.label}</span>
+            {divergedFromCode && (
+              <span
+                className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"
+                title="Metadata was edited manually and differs from the originally extracted code docstring/summary."
+              >
+                Overrides code
+              </span>
+            )}
             {endpoint.deprecated && (
               <span className="badge bg-warning-subtle text-warning border border-warning-subtle">
                 Deprecated
@@ -581,14 +625,22 @@ export default function EndpointInspector({
         {activeTab === "source" && (
           <div className="d-flex flex-column gap-3 small">
             <div className="p-3 rounded border" style={{ background: "var(--sc-elevated)" }}>
-              <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
-                <div className="d-flex align-items-center gap-2">
+              <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                <div className="d-flex align-items-center flex-wrap gap-2">
                   <FileCode size={15} className="text-primary" aria-hidden="true" />
                   <span className="text-muted">Source Location:</span>
                   <code className="sc-tabular-nums">
-                    {endpoint.source_file || "Unknown"}
-                    {endpoint.line_number ? `:${endpoint.line_number}` : ""}
+                    {endpoint.source_file || endpoint.provenance?.source_file || "Unknown"}
+                    {endpoint.line_number
+                      ? `:${endpoint.line_number}${endpoint.end_line_number ? `-${endpoint.end_line_number}` : ""}`
+                      : ""}
                   </code>
+                  <span className={`badge ${originMeta.cls}`}>{originMeta.label}</span>
+                  {extractionMethod && (
+                    <span className="badge bg-secondary-subtle text-secondary border border-secondary-subtle">
+                      {extractionMethod}
+                    </span>
+                  )}
                 </div>
                 {githubSourceUrl ? (
                   <a
@@ -604,6 +656,33 @@ export default function EndpointInspector({
                   <span className="badge bg-secondary border">Local / Inline Source</span>
                 )}
               </div>
+
+              {divergedFromCode && (
+                <div className="alert alert-warning py-2 px-3 small mb-2">
+                  <strong>Divergence notice:</strong> Current metadata overrides the extracted code documentation.
+                  {endpoint.provenance?.code_summary ? (
+                    <div className="text-muted mt-1">
+                      Original extracted summary: <code>{endpoint.provenance.code_summary}</code>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              {snippetExcerpt ? (
+                <div>
+                  <div className="text-muted mb-1 fw-semibold">Extracted Source Excerpt</div>
+                  <pre
+                    className="mb-0 p-2 rounded sc-code-surface font-monospace"
+                    style={{ maxHeight: "220px", overflow: "auto", fontSize: "12px" }}
+                  >
+                    {snippetExcerpt}
+                  </pre>
+                </div>
+              ) : (
+                <div className="text-muted fst-italic">
+                  No local code snippet excerpt captured for this endpoint.
+                </div>
+              )}
             </div>
 
             <details className="border rounded p-3" style={{ background: "var(--sc-elevated)" }}>
@@ -618,6 +697,10 @@ export default function EndpointInspector({
               </pre>
             </details>
           </div>
+        )}
+
+        {activeTab === "verify" && (
+          <RuntimeVerifierPanel endpoint={endpoint} spec={spec} />
         )}
       </div>
     </section>

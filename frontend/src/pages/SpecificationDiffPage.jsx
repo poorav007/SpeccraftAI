@@ -3,7 +3,9 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Copy,
   GitCompareArrows,
+  GitPullRequest,
   Info,
   Play,
   Search,
@@ -12,12 +14,20 @@ import {
 } from "lucide-react";
 import SpecDiffViewer from "../components/diff/SpecDiffViewer.jsx";
 import { SAMPLE_SHOP_V1, SAMPLE_SHOP_V2 } from "../config/sampleSpecs.js";
-import { compareOpenApiSpecs } from "../services/apiClient.js";
+import { compareGithubPr, compareOpenApiSpecs } from "../services/apiClient.js";
 import {
   compareSpecsClientSide,
   computeDiffStats,
   filterChanges,
 } from "../utils/diffHelpers.js";
+
+function hashText(text = "") {
+  let hash = 5381;
+  for (let i = 0; i < text.length; i += 1) {
+    hash = ((hash << 5) + hash) ^ text.charCodeAt(i);
+  }
+  return `spec-${(hash >>> 0).toString(16)}`;
+}
 
 /**
  * Screen 4: Specification Diff Viewer Page.
@@ -26,9 +36,12 @@ import {
  */
 export default function SpecificationDiffPage({
   currentSpec = null,
+  specRevision = 1,
+  versions = [],
   onNavigate,
   savedDiff = null,
   onDiffChange,
+  onAskAiAboutChange,
 }) {
   const [baselineText, setBaselineText] = useState(() =>
     savedDiff?.baselineText || JSON.stringify(SAMPLE_SHOP_V1, null, 2)
@@ -51,6 +64,44 @@ export default function SpecificationDiffPage({
   const [searchQuery, setSearchQuery] = useState("");
   const [isClientFallback, setIsClientFallback] = useState(false);
 
+  const [prUrl, setPrUrl] = useState("");
+  const [prBaseRef, setPrBaseRef] = useState("");
+  const [prHeadRef, setPrHeadRef] = useState("");
+  const [prLoading, setPrLoading] = useState(false);
+  const [prReviewResult, setPrReviewResult] = useState(null);
+  const [copiedPrMd, setCopiedPrMd] = useState(false);
+
+  async function handleRunPrCompare(e) {
+    e.preventDefault();
+    if (!prUrl.trim() || prLoading) return;
+    setPrLoading(true);
+    setError(null);
+    const res = await compareGithubPr({
+      repoOrPrUrl: prUrl.trim(),
+      baseRef: prBaseRef.trim(),
+      headRef: prHeadRef.trim(),
+    });
+    setPrLoading(false);
+    if (!res.ok) {
+      setError(res.error || "GitHub PR comparison failed.");
+      return;
+    }
+    const { base_spec, head_spec, diff_report } = res.result;
+    const bText = JSON.stringify(base_spec || {}, null, 2);
+    const tText = JSON.stringify(head_spec || {}, null, 2);
+    setBaselineText(bText);
+    setTargetText(tText);
+    const bound = {
+      ...diff_report,
+      baselineId: res.result.base_sha || res.result.base_ref,
+      targetId: res.result.head_sha || res.result.head_ref,
+      specRevision,
+    };
+    setLocalDiffReport(bound);
+    onDiffChange?.({ report: bound, baselineText: bText, targetText: tText });
+    setPrReviewResult(res.result);
+  }
+
   useEffect(() => {
     return () => { sequence.current += 1; };
   }, []);
@@ -68,8 +119,14 @@ export default function SpecificationDiffPage({
 
     function publish(report) {
       if (request !== sequence.current) return;
-      setLocalDiffReport(report);
-      onDiffChange?.({ report, baselineText: bText, targetText: tText });
+      const boundReport = {
+        ...report,
+        baselineId: hashText(bText),
+        targetId: hashText(tText),
+        specRevision,
+      };
+      setLocalDiffReport(boundReport);
+      onDiffChange?.({ report: boundReport, baselineText: bText, targetText: tText });
     }
     let bParsed, tParsed;
     try {
@@ -177,6 +234,18 @@ export default function SpecificationDiffPage({
         </div>
       )}
 
+      {/* Coverage Notes for Unanalyzed Constructs */}
+      {Array.isArray(diffReport?.coverage_notes) && diffReport.coverage_notes.length > 0 && (
+        <div className="alert alert-warning py-2 px-3 small mb-3" role="status">
+          <div className="fw-semibold mb-1">Comparator Coverage Notes (Manual Review Recommended)</div>
+          <ul className="mb-0 ps-3">
+            {diffReport.coverage_notes.slice(0, 5).map((note, idx) => (
+              <li key={idx}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Error Alert */}
       {error && (
         <div className="alert alert-danger py-2 px-3 small d-flex align-items-center justify-content-between mb-3" role="alert">
@@ -193,6 +262,101 @@ export default function SpecificationDiffPage({
         </div>
       )}
 
+      {/* Task 4.5: Read-Only GitHub PR / Base-vs-Head Review */}
+      <details className="sc-card mb-3 overflow-hidden">
+        <summary
+          className="px-3 py-2 fw-semibold user-select-none d-flex justify-content-between align-items-center small"
+          style={{ background: "var(--sc-elevated)" }}
+        >
+          <span className="d-inline-flex align-items-center gap-2">
+            <GitPullRequest size={14} className="text-primary" aria-hidden="true" />
+            <span>GitHub PR / Branch Review (Read-Only)</span>
+          </span>
+          <span className="text-muted">Compare public PR or base/head refs</span>
+        </summary>
+        <div className="p-3 border-top small">
+          <form onSubmit={handleRunPrCompare} className="row g-2 align-items-end">
+            <div className="col-12 col-md-6">
+              <label htmlFor="pr-url-input" className="form-label mb-1">
+                Public GitHub PR or Repo URL
+              </label>
+              <input
+                id="pr-url-input"
+                type="url"
+                className="form-control form-control-sm font-monospace"
+                placeholder="https://github.com/owner/repo/pull/123"
+                value={prUrl}
+                onChange={(e) => setPrUrl(e.target.value)}
+              />
+            </div>
+            <div className="col-6 col-md-2">
+              <label htmlFor="pr-base-input" className="form-label mb-1">
+                Base Ref (Optional)
+              </label>
+              <input
+                id="pr-base-input"
+                type="text"
+                className="form-control form-control-sm font-monospace"
+                placeholder="main"
+                value={prBaseRef}
+                onChange={(e) => setPrBaseRef(e.target.value)}
+              />
+            </div>
+            <div className="col-6 col-md-2">
+              <label htmlFor="pr-head-input" className="form-label mb-1">
+                Head Ref (Optional)
+              </label>
+              <input
+                id="pr-head-input"
+                type="text"
+                className="form-control form-control-sm font-monospace"
+                placeholder="feature-branch"
+                value={prHeadRef}
+                onChange={(e) => setPrHeadRef(e.target.value)}
+              />
+            </div>
+            <div className="col-12 col-md-2">
+              <button
+                type="submit"
+                className="btn btn-sm btn-primary w-100"
+                disabled={prLoading || !prUrl.trim()}
+              >
+                {prLoading ? "Comparing..." : "Compare PR"}
+              </button>
+            </div>
+          </form>
+
+          {prReviewResult && (
+            <div className="mt-3 p-2 rounded border" style={{ background: "var(--sc-elevated)" }}>
+              <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                <span className="fw-semibold">
+                  Read-Only Review: <code>{prReviewResult.owner}/{prReviewResult.repo}</code>{" "}
+                  (<code>{prReviewResult.base_ref}</code> → <code>{prReviewResult.head_ref}</code>)
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary py-0 px-2 d-inline-flex align-items-center gap-1"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(prReviewResult.comment_markdown || "");
+                    setCopiedPrMd(true);
+                    setTimeout(() => setCopiedPrMd(false), 1800);
+                  }}
+                >
+                  <Copy size={11} aria-hidden="true" />
+                  <span>{copiedPrMd ? "Copied PR Comment" : "Copy PR Comment"}</span>
+                </button>
+              </div>
+              <pre
+                className="mb-0 p-2 rounded sc-code-surface font-monospace"
+                style={{ maxHeight: "180px", overflow: "auto", fontSize: "11.5px" }}
+              >
+                {prReviewResult.comment_markdown}
+              </pre>
+            </div>
+          )}
+        </div>
+      </details>
+
       {/* Collapsible Spec Inputs */}
       <details className="sc-card mb-4 overflow-hidden">
         <summary
@@ -208,19 +372,43 @@ export default function SpecificationDiffPage({
         <div className="p-3 border-top">
           <div className="row g-3">
             <div className="col-12 col-lg-6">
-              <div className="d-flex justify-content-between align-items-center mb-1">
+              <div className="d-flex justify-content-between align-items-center mb-1 gap-2 flex-wrap">
                 <label htmlFor="diff-s1-input" className="form-label fw-semibold mb-0">
                   Baseline Spec (S1) — Older Version
                 </label>
-                {currentSpec && (
-                  <button
-                    type="button"
-                    className="btn btn-link btn-sm p-0 text-decoration-none small"
-                    onClick={handleUseCurrentAsBaseline}
-                  >
-                    Use Active Spec
-                  </button>
-                )}
+                <div className="d-flex align-items-center gap-2">
+                  {versions.length > 0 && (
+                    <select
+                      className="form-select form-select-sm"
+                      style={{ width: "auto" }}
+                      aria-label="Load saved version into Baseline S1"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const v = versions.find((item) => item.id === e.target.value);
+                        if (!v) return;
+                        const text = JSON.stringify(v.spec, null, 2);
+                        setBaselineText(text);
+                        invalidateComparison(text, targetText);
+                      }}
+                    >
+                      <option value="">Load Saved Version...</option>
+                      {versions.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label} (rev {v.specRevision})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {currentSpec && (
+                    <button
+                      type="button"
+                      className="btn btn-link btn-sm p-0 text-decoration-none small"
+                      onClick={handleUseCurrentAsBaseline}
+                    >
+                      Use Active Spec
+                    </button>
+                  )}
+                </div>
               </div>
               <textarea
                 id="diff-s1-input"
@@ -234,11 +422,35 @@ export default function SpecificationDiffPage({
             </div>
 
             <div className="col-12 col-lg-6">
-              <div className="d-flex justify-content-between align-items-center mb-1">
+              <div className="d-flex justify-content-between align-items-center mb-1 gap-2 flex-wrap">
                 <label htmlFor="diff-s2-input" className="form-label fw-semibold mb-0">
                   Target Spec (S2) — Candidate Version
                 </label>
-                <span className="badge bg-secondary border small">JSON</span>
+                <div className="d-flex align-items-center gap-2">
+                  {versions.length > 0 && (
+                    <select
+                      className="form-select form-select-sm"
+                      style={{ width: "auto" }}
+                      aria-label="Load saved version into Target S2"
+                      defaultValue=""
+                      onChange={(e) => {
+                        const v = versions.find((item) => item.id === e.target.value);
+                        if (!v) return;
+                        const text = JSON.stringify(v.spec, null, 2);
+                        setTargetText(text);
+                        invalidateComparison(baselineText, text);
+                      }}
+                    >
+                      <option value="">Load Saved Version...</option>
+                      {versions.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label} (rev {v.specRevision})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <span className="badge bg-secondary border small">JSON</span>
+                </div>
               </div>
               <textarea
                 id="diff-s2-input"
@@ -342,7 +554,14 @@ export default function SpecificationDiffPage({
             {[
               { id: "all", label: `All (${stats.total})` },
               { id: "breaking", label: `Breaking (${stats.breaking})` },
+              ...(stats.potentiallyBreaking > 0
+                ? [{ id: "potentially_breaking", label: `Potentially Breaking (${stats.potentiallyBreaking})` }]
+                : []),
               { id: "non_breaking", label: `Non-Breaking (${stats.nonBreaking})` },
+              ...(stats.documentationOnly > 0
+                ? [{ id: "documentation_only", label: `Docs Only (${stats.documentationOnly})` }]
+                : []),
+              ...(stats.unknown > 0 ? [{ id: "unknown", label: `Unanalyzed (${stats.unknown})` }] : []),
               { id: "added", label: `+ Added (${stats.added})` },
               { id: "removed", label: `- Removed (${stats.removed})` },
               { id: "modified", label: `~ Modified (${stats.modified})` },
@@ -388,7 +607,11 @@ export default function SpecificationDiffPage({
       </div>
 
       {/* Main Diff Viewer + Cards */}
-      <SpecDiffViewer changes={filteredChanges} />
+      <SpecDiffViewer
+        changes={filteredChanges}
+        diffReport={diffReport}
+        onAskAiAboutChange={onAskAiAboutChange}
+      />
     </div>
   );
 }

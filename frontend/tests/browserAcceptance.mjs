@@ -31,7 +31,7 @@ ws.addEventListener("message", ({ data }) => {
   }
   if (message.method === "Browser.downloadWillBegin") downloads.set(message.params.guid, { name: message.params.suggestedFilename });
   if (message.method === "Browser.downloadProgress") Object.assign(downloads.get(message.params.guid) || {}, { state: message.params.state });
-  if (message.method === "Runtime.exceptionThrown") errors.push(message.params.exceptionDetails.text);
+  if (message.method === "Runtime.exceptionThrown") errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
   if (message.method === "Page.javascriptDialogOpening") void send("Page.handleJavaScriptDialog", { accept: acceptDialog });
   if (message.method === "Fetch.requestPaused") {
     const { requestId, request } = message.params;
@@ -148,6 +148,13 @@ try {
   await until("document.querySelector('.sc-right-ai-sidebar').innerText.includes('breaking change(s)')");
   await evaluate("document.querySelector('[aria-label=\"Dismiss AI Assistant\"]').click()");
   pass("AI Assistant receives the completed comparison");
+
+  await click("Explain");
+  await until("document.body.innerText.includes('Impact Explanation')");
+  await click("Generate AI Release Summary & Review Cards");
+  await until("!!document.querySelector('#sc-release-notes-draft')");
+  assert.equal(await evaluate("document.body.innerText.includes('GitHub PR / Branch Review (Read-Only)')"), true);
+  pass("Change Review generates per-change impact explanations, editable release notes, and exposes read-only PR review");
   await click("Specification");
   await delay(1000);
   assert.deepEqual((await state()).diff, diff);
@@ -171,9 +178,40 @@ try {
   assert.equal(await evaluate("document.querySelector('[role=\"tab\"][aria-selected=\"true\"]').innerText.includes('Parameters')"), true);
   await evaluate("document.querySelector('[aria-label=\"Clear search\"]')?.click()");
   assert.equal(await evaluate("document.body.innerText.includes('Copilot')"), false);
-  pass("API Explorer preserves selection/filter state across navigation and avoids Copilot branding");
+  assert.equal(await evaluate("document.body.innerText.includes('Documentation Quality')"), true);
+  assert.equal(await evaluate("document.body.innerText.includes('applicable checks')"), true);
+  await click("Source & AST");
+  await until("document.body.innerText.includes('Source Location:')");
+  assert.equal(await evaluate("document.body.innerText.includes('Local / Inline Source')"), true);
+  assert.equal(await evaluate("document.body.innerText.includes('Extracted Source Excerpt')"), true);
+  await click("Verify Contract");
+  await until("document.body.innerText.includes('Live Contract Verification')");
+  assert.equal(await evaluate("document.body.innerText.includes('Send Test Request')"), true);
+  await click("Dependency Graph");
+  await until("!!document.querySelector('[aria-label=\"API dependency graph canvas\"]')");
+  await click("Accessible List");
+  await until("document.body.innerText.includes('Accessible Dependency Relationships')");
+  await click("Inspector");
+  pass("API Explorer preserves state, renders Quality, Provenance, Runtime Verifier, and React Flow Dependency Graph");
+
+  await evaluate("document.querySelector('[aria-label=\"Open AI Assistant\"]').click()");
+  await click("What's shared");
+  await until("document.querySelector('.sc-right-ai-sidebar').innerText.includes('Bounded context:')");
+  const revBeforePatch = Number((await state()).project.specRevision || 1);
+  await edit("#ai-copilot-input", "Suggest a documentation patch with summary and description");
+  await evaluate("document.querySelector('[aria-label=\"Send prompt\"]').click()");
+  await until("document.querySelector('.sc-right-ai-sidebar').innerText.includes('Reviewable Spec Patch')");
+  await evaluate("[...document.querySelectorAll('.sc-right-ai-sidebar button')].find(b=>b.innerText.includes('Accept Selected')).click()");
+  await until(`Number(JSON.parse(localStorage.getItem('speccraft')).project.specRevision || 1) > ${revBeforePatch}`);
+  await evaluate("[...document.querySelectorAll('.sc-right-ai-sidebar button')].find(b=>b.innerText.trim()==='Undo').click()");
+  await until("!document.querySelector('.sc-right-ai-sidebar').innerText.includes('AI edit(s)')");
+  await evaluate("document.querySelector('[aria-label=\"Dismiss AI Assistant\"]').click()");
+  pass("AI Assistant real query, What's shared disclosure, reviewable patch approval, and undo");
 
   await click("Specification");
+  await click("Save Version");
+  await until("document.body.innerText.includes('History (1)')");
+  await until("JSON.parse(localStorage.getItem('speccraft')).versions?.length === 1");
   await click("Find");
   await until("!!document.querySelector('.cm-search')");
   await evaluate("[...document.querySelectorAll('[aria-label=\"Switch to light theme\"]')].find(b=>b.getClientRects().length)?.click()");

@@ -260,3 +260,112 @@ def test_api_ai_endpoints_offline_mode(monkeypatch):
     assert body["cards"][0]["endpoint"] == "POST /orders"
     assert body["cards"][0]["severity"] == "breaking"
 
+
+def test_assistant_endpoint_offline_and_patch_sanitization(monkeypatch):
+    monkeypatch.delenv("AI_BASE_URL", raising=False)
+    monkeypatch.delenv("AI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    client = TestClient(app)
+    res = client.post(
+        "/api/ai/assistant",
+        json={
+            "prompt": "Draft summary and description patch for this route",
+            "project_id": "proj-1",
+            "base_spec_revision": 4,
+            "screen": "analysis",
+            "selected_endpoint": {
+                "method": "post",
+                "path": "/orders",
+                "operation_id": "create_order",
+                "parameters": [{"name": "dry_run", "location": "query"}],
+                "source_file": "app.py",
+                "line_number": 18,
+            },
+            "source_evidence": [
+                {
+                    "sourceId": "app.py:18",
+                    "description": "POST /orders",
+                    "origin_type": "code-derived",
+                }
+            ],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["kind"] == "patch"
+    assert body["provider"] == "offline"
+    assert body["used_fallback"] is True
+    assert body["patch"]["baseRevision"] == 4
+    assert body["patch"]["method"] == "post"
+    assert len(body["patch"]["edits"]) >= 2
+    assert any(ev["sourceId"] == "app.py:18" for ev in body["evidence"])
+
+
+def test_byok_missing_key_surfaces_truthful_fallback_reason():
+    client = TestClient(app)
+    res = client.post(
+        "/api/ai/assistant",
+        headers={"X-SpecCraft-AI-Provider": "gemini", "X-SpecCraft-AI-Key": ""},
+        json={"prompt": "Summarize this API", "project_summary": {"endpoint_count": 2}},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["provider"] == "offline"
+    assert body["used_fallback"] is True
+    assert "gemini" in (body["fallback_reason"] or "").lower()
+    assert "api key" in (body["fallback_reason"] or "").lower()
+
+
+def test_secret_redaction_url_validation_and_patch_allowlist():
+    from speccraft.ai.enricher import (
+        AssistantPatch,
+        AssistantPatchEdit,
+        _sanitize_assistant_patch,
+        validate_local_ai_url,
+    )
+    from speccraft.ai.prompts import redact_payload
+
+    redacted = redact_payload(
+        {"header": "Bearer secretToken12345", "key": "sk-test1234567890abcdef", "gh": "ghp_abcdefghij123456"}
+    )
+    assert "secretToken12345" not in json.dumps(redacted)
+    assert "sk-test1234567890abcdef" not in json.dumps(redacted)
+    assert "ghp_abcdefghij123456" not in json.dumps(redacted)
+
+    assert validate_local_ai_url("http://localhost:11434/v1").startswith("http://localhost")
+    for unsafe_url in ["file:///etc/passwd", "http://169.254.169.254/latest", "ftp://example.com"]:
+        try:
+            validate_local_ai_url(unsafe_url)
+            assert False, f"Expected ValueError for {unsafe_url}"
+        except ValueError:
+            pass
+
+    from pydantic import ValidationError
+    try:
+        AssistantPatchEdit(id="1", field="parameters", before=[], after=["evil"])
+        assert False, "Expected Pydantic ValidationError for non-allowlisted field 'parameters'"
+    except ValidationError:
+        pass
+
+    candidate = AssistantPatch(
+        baseRevision=99,
+        method="get",
+        path="/items",
+        explanation="Update summary",
+        edits=[
+            AssistantPatchEdit(id="1", field="tags", before=[], after="invalid-not-list"),
+            AssistantPatchEdit(id="2", field="summary", before="", after="Safe summary"),
+        ],
+    )
+    sanitized = _sanitize_assistant_patch(
+        candidate,
+        context_payload={"base_spec_revision": 3},
+    )
+    assert sanitized is not None
+    assert len(sanitized.edits) == 1
+    assert sanitized.edits[0].field == "summary"
+    assert sanitized.baseRevision == 3
+
+

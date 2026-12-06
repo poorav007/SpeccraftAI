@@ -9,9 +9,11 @@ import {
   Columns2,
   Copy,
   Download,
+  History,
   Maximize2,
   Minimize2,
   RefreshCw,
+  Save,
   Search,
   Sparkles,
 } from "lucide-react";
@@ -47,6 +49,10 @@ export default function SpecificationEditorPage({
   focusPath = null,
   focusMode = false,
   onToggleFocusMode,
+  versions = [],
+  onSaveVersion,
+  onRestoreVersion,
+  onCompareVersion,
   onNavigate,
 }) {
   const [format, setFormat] = useState(draft?.format || "json");
@@ -58,6 +64,8 @@ export default function SpecificationEditorPage({
   const [isValidating, setIsValidating] = useState(false);
   const [toast, setToast] = useState(null);
   const [splitPercent, setSplitPercent] = useState(readInitialSplit);
+  const [showHistory, setShowHistory] = useState(false);
+  const [versionLabel, setVersionLabel] = useState("");
 
   const sequence = useRef(0);
   const editorRef = useRef(null);
@@ -385,6 +393,35 @@ export default function SpecificationEditorPage({
             <span>Copy</span>
           </button>
 
+          {onSaveVersion && (
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary"
+              disabled={!specObject || invalid}
+              onClick={() => {
+                onSaveVersion(versionLabel);
+                setVersionLabel("");
+                setShowHistory(true);
+              }}
+              title="Save an immutable snapshot of the current valid specification"
+            >
+              <Save size={13} aria-hidden="true" />
+              <span>Save Version</span>
+            </button>
+          )}
+
+          {onSaveVersion && (
+            <button
+              type="button"
+              className={`btn btn-sm ${showHistory ? "btn-primary" : "btn-outline-secondary"}`}
+              aria-expanded={showHistory}
+              onClick={() => setShowHistory((v) => !v)}
+            >
+              <History size={13} aria-hidden="true" />
+              <span>History ({versions.length})</span>
+            </button>
+          )}
+
           <button
             type="button"
             className="btn btn-sm btn-primary"
@@ -397,6 +434,88 @@ export default function SpecificationEditorPage({
           </button>
         </div>
       </div>
+
+      {/* Task 4.1: Project Version History Drawer/Panel */}
+      {showHistory && (
+        <section className="sc-card p-3 mb-3 small" aria-label="Specification version history">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div className="fw-bold">Project Version History ({versions.length})</div>
+            <div className="d-flex align-items-center gap-2">
+              <input
+                type="text"
+                className="form-control form-control-sm"
+                style={{ width: "200px" }}
+                placeholder="Optional snapshot label..."
+                aria-label="Version snapshot label"
+                value={versionLabel}
+                onChange={(e) => setVersionLabel(e.target.value)}
+              />
+              {onSaveVersion && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  disabled={!specObject || invalid}
+                  onClick={() => {
+                    onSaveVersion(versionLabel);
+                    setVersionLabel("");
+                  }}
+                >
+                  Save Snapshot
+                </button>
+              )}
+            </div>
+          </div>
+
+          {versions.length === 0 ? (
+            <div className="text-muted">
+              No saved versions yet. Save a validated snapshot to compare revisions or restore earlier states.
+            </div>
+          ) : (
+            <div className="d-flex flex-column gap-2" style={{ maxHeight: "200px", overflowY: "auto" }}>
+              {versions.map((ver) => (
+                <div
+                  key={ver.id}
+                  className="p-2 rounded border d-flex flex-wrap justify-content-between align-items-center gap-2"
+                  style={{ background: "var(--sc-elevated)" }}
+                >
+                  <div>
+                    <span className="fw-semibold me-2">{ver.label}</span>
+                    <span className="badge bg-secondary-subtle text-secondary border me-2">
+                      rev {ver.specRevision}
+                    </span>
+                    <span className="badge bg-info-subtle text-info-emphasis border me-2">
+                      {ver.authorSource}
+                    </span>
+                    <span className="text-muted sc-tabular-nums">
+                      {new Date(ver.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="d-flex gap-1">
+                    {onCompareVersion && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-primary py-0 px-2"
+                        onClick={() => onCompareVersion(ver)}
+                      >
+                        Compare
+                      </button>
+                    )}
+                    {onRestoreVersion && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-secondary py-0 px-2"
+                        onClick={() => onRestoreVersion(ver)}
+                      >
+                        Restore
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Toast Notification */}
       {toast && (

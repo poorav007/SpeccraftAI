@@ -87,3 +87,68 @@ is replacing the temporary `<Zap>` icon and `/favicon.svg` once the owner places
   `ValidationPanel.jsx`, `SpecificationEditorPage.jsx`) using minimal `@codemirror/*`
   modules with JSON/YAML highlighting, folding, search, lint diagnostics, clickable
   Go-to-line navigation, focus mode, and pointer + keyboard-resizable split panes.
+
+
+## Phase 3 Intelligence handoff (2026-12-07)
+
+Phase 3 — Intelligence (Tasks 3.1–3.5) is implemented and verified; Phase 4 has
+not started. Branded `speccraft-logo.webp` integration from Section 1.1 / 2.2
+remains open awaiting the owner-supplied asset.
+
+### Phase 3 changes
+
+- **3.1 Real Contextual AI Assistant (`POST /api/ai/assistant`, `AiCopilotDrawer.jsx`, `apiClient.js`, `aiHelpers.js`)**:
+  Replaced keyword-only client answers with bounded, secret-redacted requests to
+  `POST /api/ai/assistant` supporting server/Gemini/OpenAI/Local BYOK headers,
+  prompt-injection boundaries, explicit `fallback_reason` notices, `AbortController`
+  Cancel/Retry, project-scoped history, clickable evidence links, and a
+  collapsible **What's shared** context disclosure.
+- **3.2 Reviewable AI Patch Approval (`aiPatch.js`, `AiCopilotDrawer.jsx`, `App.jsx`)**:
+  Added Before/After patch review cards with per-edit checkboxes, allowlist
+  enforcement (`summary`, `description`, `tags`, `examples`), `baseRevision` stale
+  checks, prototype-key guards, atomic spec/endpoint commit + validation re-run,
+  and one-click Undo.
+- **3.3 Code-Source Traceability (`route_extractor.py`, `EndpointInspector.jsx`, `MetadataEditor.jsx`)**:
+  Attached bounded `provenance` (`origin_type`, `source_file`, `line_number`,
+  `extraction_method`, secret-redacted `snippet_excerpt`) without polluting
+  OpenAPI output; surfaced origin badges, divergence indicators on manual
+  overrides, and local snippet vs GitHub source viewers.
+- **3.4 Deterministic Documentation Quality (`docQuality.js`, `AstAnalysisPage.jsx`)**:
+  Implemented completeness checks separated from OpenAPI structural validity
+  with `passedChecks/totalApplicable` denominators, severity/category filters,
+  inspector navigation, and AI Assistant fix triggers.
+- **3.5 Breaking-Change Explanations (`diff_engine.py`, `diffHelpers.js`, `SpecificationDiffPage.jsx`, `SpecDiffViewer.jsx`)**:
+  Added local `$ref` resolution, direction-aware enum/schema/security/doc rules,
+  explicit `unknown` composition warnings + `coverage_notes`, report binding to
+  `baselineId`/`targetId`/`specRevision`, per-change consumer impact explanations,
+  and editable release-note drafts while keeping deterministic severities
+  authoritative.
+
+
+## Phase 4 Differentiation handoff (2026-12-07)
+
+Phase 4 — Differentiation (Tasks 4.1–4.5) is implemented and verified; Phase 5
+has not started.
+
+### Phase 4 changes
+
+- **4.1 Project Version History (`projectHistory.js`, `localStorage.js`, `projectState.js`, `SpecificationEditorPage.jsx`, `SpecificationDiffPage.jsx`, `App.jsx`)**:
+  Added explicit valid-spec snapshots (`MAX_VERSIONS_PER_PROJECT = 15`),
+  History panel with Restore (creates new revision without overwriting prior
+  history) and Compare actions, and saved-version selectors in Change Review.
+- **4.2 Documentation Drift Detection (`driftDetector.js`, `AstAnalysisPage.jsx`, `projectState.js`)**:
+  Added deterministic drift checks across re-imports (`added`, `removed`,
+  `contractChanged`, `docDiverged`, ambiguous rename review candidates, and
+  `extractionIncomplete` mass-deletion guard).
+- **4.3 API Dependency Visualization (`reactflow`, `dependencyGraph.js`, `ApiDependencyGraph.jsx`, `AstAnalysisPage.jsx`)**:
+  Added approved `reactflow` dependency to `frontend/package.json` and built a
+  static AST/OpenAPI `$ref` graph with search, focus neighborhood, node facts
+  inspector, and an accessible text/list view.
+- **4.4 Runtime Contract Verification (`contractVerifier.js`, `RuntimeVerifierPanel.jsx`, `EndpointInspector.jsx`)**:
+  Added explicit user-triggered `Verify Contract` tab with mutation
+  confirmation, ephemeral in-memory auth header, and schema matching reporting
+  `matched`, `mismatched` (with JSON paths), `undocumented_status`, or
+  `inconclusive`.
+- **4.5 Read-Only GitHub PR Review (`POST /api/github/pr-compare`, `apiClient.js`, `SpecificationDiffPage.jsx`)**:
+  Added read-only PR / base-vs-head comparison returning commit SHAs, diff
+  reports, and copyable Markdown review comments without posting externally.

@@ -1,4 +1,5 @@
 import initialState from "../../../data/initial-state.json";
+import { normalizeVersions } from "./projectHistory.js";
 
 export const STORAGE_KEY = "speccraft";
 
@@ -25,7 +26,14 @@ export function getStorageWarning() { return storageWarning; }
 
 /** Return a fresh mutable copy of the initial seed state. */
 export function createDefaultState() {
-  return { ...cloneState(initialState), schemaVersion: 2, parseMetadata: { schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [] }, draft: null, diff: null };
+  return {
+    ...cloneState(initialState),
+    schemaVersion: 2,
+    parseMetadata: { schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [], previousEndpoints: [], lastDriftCheckAt: null },
+    draft: null,
+    diff: null,
+    versions: [],
+  };
 }
 
 /** Merge persisted partial objects safely into the default state shape. */
@@ -55,9 +63,12 @@ function normalizeState(parsed) {
       metrics: isPlainObject(parsed.parseMetadata.metrics) ? parsed.parseMetadata.metrics : null,
       diagnostics: Array.isArray(parsed.parseMetadata.diagnostics) ? parsed.parseMetadata.diagnostics : [],
       orphanedOverlayKeys: Array.isArray(parsed.parseMetadata.orphanedOverlayKeys) ? parsed.parseMetadata.orphanedOverlayKeys : [],
-    } : { schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [] },
+      previousEndpoints: Array.isArray(parsed.parseMetadata.previousEndpoints) ? parsed.parseMetadata.previousEndpoints : [],
+      lastDriftCheckAt: typeof parsed.parseMetadata.lastDriftCheckAt === "string" ? parsed.parseMetadata.lastDriftCheckAt : null,
+    } : { schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [], previousEndpoints: [], lastDriftCheckAt: null },
     draft,
     diff: isPlainObject(parsed.diff) ? parsed.diff : null,
+    versions: normalizeVersions(parsed.versions),
   };
 }
 

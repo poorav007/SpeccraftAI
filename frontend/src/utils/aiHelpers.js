@@ -20,6 +20,12 @@ export function getProviderBadge(provider) {
       badgeClass: "bg-primary-subtle text-primary border border-primary-subtle",
     };
   }
+  if (normalized === "openai") {
+    return {
+      label: "OpenAI",
+      badgeClass: "bg-success-subtle text-success border border-success-subtle",
+    };
+  }
   if (normalized === "local") {
     return {
       label: "Local",
@@ -301,8 +307,185 @@ export async function bulkEnrichEndpoints({
   };
 }
 
+const SECRET_PATTERNS = [
+  { re: /Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, replace: "Bearer [REDACTED]" },
+  { re: /\bsk-[A-Za-z0-9_-]{12,}\b/g, replace: "[REDACTED_OPENAI_KEY]" },
+  { re: /\bAIza[0-9A-Za-z\-_]{12,}\b/g, replace: "[REDACTED_GEMINI_KEY]" },
+  { re: /\bgh[pousr]_[A-Za-z0-9_]{12,}\b/g, replace: "[REDACTED_GITHUB_TOKEN]" },
+  { re: /\bgithub_pat_[A-Za-z0-9_]{16,}\b/g, replace: "[REDACTED_GITHUB_PAT]" },
+  { re: /((?:api[_-]?key|secret|token|password|authorization)\s*[:=]\s*["']?)[^\s"',;]{6,}/gi, replace: "$1[REDACTED]" },
+];
+
+export function redactSecretsForAi(input) {
+  if (typeof input === "string") {
+    let text = input;
+    for (const { re, replace } of SECRET_PATTERNS) {
+      text = text.replace(re, replace);
+    }
+    return text;
+  }
+  if (Array.isArray(input)) {
+    return input.map((item) => redactSecretsForAi(item));
+  }
+  if (input && typeof input === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(input)) {
+      if (["apiKey", "api_key", "secret", "password", "token"].includes(k)) {
+        out[k] = v ? "[REDACTED]" : "";
+      } else {
+        out[k] = redactSecretsForAi(v);
+      }
+    }
+    return out;
+  }
+  return input;
+}
+
+export function buildBoundedAssistantContext({
+  prompt = "",
+  project = null,
+  screen = "import",
+  selectedEndpoint = null,
+  endpoints = [],
+  schemas = {},
+  spec = null,
+  validationReport = null,
+  diffReport = null,
+  qualityReport = null,
+  history = [],
+} = {}) {
+  const safeEndpoints = Array.isArray(endpoints) ? endpoints : [];
+  const safeSchemas = schemas && typeof schemas === "object" ? schemas : {};
+  const undocumented = getUndocumentedEndpoints(safeEndpoints);
+
+  let specFragment = null;
+  if (spec && typeof spec === "object" && selectedEndpoint) {
+    const pathItem = spec.paths?.[selectedEndpoint.path] || {};
+    const opObj = pathItem?.[String(selectedEndpoint.method || "").toLowerCase()] || null;
+    if (opObj) {
+      specFragment = {
+        path: selectedEndpoint.path,
+        method: String(selectedEndpoint.method || "get").toLowerCase(),
+        operation: opObj,
+      };
+    }
+  } else if (spec && typeof spec === "object") {
+    specFragment = {
+      info: spec.info || {},
+      paths_sample: Object.keys(spec.paths || {}).slice(0, 12),
+      schemas_sample: Object.keys(spec.components?.schemas || {}).slice(0, 12),
+    };
+  }
+
+  const rawSnippet = selectedEndpoint?.provenance?.snippet_excerpt;
+  const formattedSnippet = Array.isArray(rawSnippet)
+    ? rawSnippet
+        .map((row) =>
+          row && typeof row === "object"
+            ? `${row.line != null ? `L${row.line}: ` : ""}${row.text ?? ""}`
+            : String(row ?? "")
+        )
+        .join("\n")
+    : String(rawSnippet || "");
+
+  const sourceEvidence = [];
+  if (formattedSnippet || selectedEndpoint?.source_file) {
+    sourceEvidence.push({
+      sourceId: `${selectedEndpoint.source_file || "source"}:${selectedEndpoint.line_number || 1}`,
+      description: `${String(selectedEndpoint.method || "GET").toUpperCase()} ${selectedEndpoint.path}`,
+      file: selectedEndpoint.source_file || selectedEndpoint.provenance?.source_file || "",
+      line: selectedEndpoint.line_number || selectedEndpoint.provenance?.line_number || null,
+      origin_type: selectedEndpoint.provenance?.origin_type || "code-derived",
+      snippet_excerpt: formattedSnippet.slice(0, 800),
+    });
+  } else {
+    safeEndpoints.slice(0, 5).forEach((ep) => {
+      if (ep?.source_file || ep?.provenance?.source_file) {
+        sourceEvidence.push({
+          sourceId: `${ep.source_file || ep.provenance?.source_file}:${ep.line_number || ep.provenance?.line_number || 1}`,
+          description: `${String(ep.method || "GET").toUpperCase()} ${ep.path}`,
+          file: ep.source_file || ep.provenance?.source_file || "",
+          line: ep.line_number || ep.provenance?.line_number || null,
+          origin_type: ep.provenance?.origin_type || "code-derived",
+        });
+      }
+    });
+  }
+
+  const trimmedHistory = (Array.isArray(history) ? history : [])
+    .slice(-6)
+    .map((m) => ({
+      role: m.role === "assistant" ? "assistant" : "user",
+      text: String(m.text || "").slice(0, 600),
+    }));
+
+  const payload = redactSecretsForAi({
+    prompt: String(prompt || "").slice(0, 2000),
+    project_id: project?.id || null,
+    project_origin: project?.origin || "codebase",
+    base_spec_revision: project?.specRevision || 1,
+    screen: String(screen || "import"),
+    selected_endpoint: selectedEndpoint
+      ? {
+          method: selectedEndpoint.method,
+          path: selectedEndpoint.path,
+          operation_id: selectedEndpoint.operation_id || null,
+          summary: selectedEndpoint.summary || "",
+          description: selectedEndpoint.description || "",
+          tags: selectedEndpoint.tags || [],
+          parameters: (selectedEndpoint.parameters || []).slice(0, 20),
+          request_body: selectedEndpoint.request_body || null,
+          source_file: selectedEndpoint.source_file || null,
+          line_number: selectedEndpoint.line_number || null,
+          origin_type: selectedEndpoint.provenance?.origin_type || null,
+        }
+      : null,
+    spec_fragment: specFragment,
+    project_summary: {
+      title: spec?.info?.title || project?.title || "SpecCraft Project",
+      version: spec?.info?.version || "1.0.0",
+      endpoint_count: safeEndpoints.length,
+      schema_names: Object.keys(safeSchemas).slice(0, 25),
+      undocumented_count: undocumented.length,
+      endpoints_overview: safeEndpoints.slice(0, 25).map((ep) => ({
+        method: String(ep.method || "get").toUpperCase(),
+        path: ep.path,
+        summary: ep.summary || "",
+        documented: Boolean(String(ep.summary || "").trim() && String(ep.description || "").trim()),
+        origin_type: ep.provenance?.origin_type || "unknown",
+      })),
+    },
+    diagnostics: (validationReport?.warnings || []).slice(0, 12),
+    validation_errors: (validationReport?.errors || []).slice(0, 12),
+    diff_summary: diffReport?.summary || null,
+    diff_changes: (diffReport?.changes || []).slice(0, 20),
+    diff_baseline_id: diffReport?.baselineId || null,
+    diff_target_id: diffReport?.targetId || null,
+    quality_issues: (qualityReport?.issues || []).slice(0, 15),
+    source_evidence: sourceEvidence,
+    history: trimmedHistory,
+  });
+
+  const sharedSummary = {
+    projectName: project?.title || spec?.info?.title || "Active project",
+    screen,
+    endpointCount: safeEndpoints.length,
+    selectedEndpointLabel: selectedEndpoint
+      ? `${String(selectedEndpoint.method || "GET").toUpperCase()} ${selectedEndpoint.path}`
+      : null,
+    hasSpecFragment: Boolean(specFragment),
+    hasDiffReport: Boolean(diffReport?.changes?.length),
+    qualityIssueCount: qualityReport?.issues?.length || 0,
+    sourceEvidenceCount: sourceEvidence.length,
+    historyTurns: trimmedHistory.length,
+    secretsRedacted: true,
+  };
+
+  return { payload, sharedSummary };
+}
+
 /**
- * Generates an AST-grounded Copilot response for sidebar quick chips & questions.
+ * Generates an AST-grounded Assistant response for sidebar quick chips & questions (offline fallback).
  */
 export function answerCopilotPrompt({
   prompt = "",

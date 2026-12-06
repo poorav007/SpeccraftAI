@@ -8,6 +8,7 @@ SHA-256 incremental caching, maps metadata, and emits a deterministic Extraction
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional, Union
 
 from speccraft.diagnostics import Diagnostic, DiagnosticCode
@@ -18,6 +19,52 @@ from speccraft.parser import ExpressParser, FastAPIParser, FlaskParser
 from speccraft.reader import ArchiveSecurityError, SourceFileReader
 from speccraft.utils.path_safety import FileTooLargeError, PathSecurityError
 from speccraft.utils.timing import Timer
+
+
+_SECRET_LINE_RE = re.compile(
+    r"(?i)(api[_-]?key|secret|token|password|authorization|x-goog-api-key)\s*([:=])\s*(['\"]?)[^\s,'\";]+\3"
+)
+
+
+def _attach_provenance(
+    endpoints: List[APIEndpoint],
+    source_files: List[SourceFile],
+) -> List[APIEndpoint]:
+    """Attach bounded code-source provenance metadata separately from OpenAPI output."""
+    by_rel_path: Dict[str, List[str]] = {}
+    for sf in source_files:
+        norm = sf.relative_path.replace("\\", "/")
+        by_rel_path[norm] = sf.content.splitlines()
+
+    enriched: List[APIEndpoint] = []
+    for ep in endpoints:
+        src = (ep.source_file or "").replace("\\", "/")
+        lines = by_rel_path.get(src) or by_rel_path.get(Path(src).name)
+        excerpt: List[Dict[str, Any]] = []
+        if lines and ep.line_number and ep.line_number >= 1:
+            start = max(1, ep.line_number - 2)
+            end = min(len(lines), ep.line_number + 5)
+            for idx in range(start, end + 1):
+                safe_line = _SECRET_LINE_RE.sub(r"\1\2\3[REDACTED]\3", lines[idx - 1])
+                excerpt.append({"line": idx, "text": safe_line[:240]})
+
+        prov = dict(ep.provenance or {})
+        prov.update(
+            {
+                "origin_type": prov.get("origin_type") or "code-derived",
+                "source_file": ep.source_file or None,
+                "line_number": ep.line_number if ep.source_file else None,
+                "end_line_number": ep.end_line_number,
+                "extraction_method": (
+                    "static-python-ast" if src.endswith(".py") else "static-route-scanner"
+                )
+                if src
+                else "unknown",
+                "snippet_excerpt": excerpt,
+            }
+        )
+        enriched.append(ep.model_copy(update={"provenance": prov}))
+    return enriched
 
 
 class RouteExtractor:
@@ -131,7 +178,9 @@ class RouteExtractor:
                 result = self._parse_with_adapters(source_files)
 
             all_diagnostics = initial_diagnostics + result.diagnostics
-            sorted_endpoints = map_and_normalize_endpoints(result.endpoints)
+            sorted_endpoints = _attach_provenance(
+                map_and_normalize_endpoints(result.endpoints), source_files
+            )
 
         return ExtractionResult(
             endpoints=sorted_endpoints,
@@ -179,7 +228,9 @@ class RouteExtractor:
 
             result = self._parse_with_adapters(source_files)
             all_diagnostics = initial_diagnostics + result.diagnostics
-            sorted_endpoints = map_and_normalize_endpoints(result.endpoints)
+            sorted_endpoints = _attach_provenance(
+                map_and_normalize_endpoints(result.endpoints), source_files
+            )
 
         return ExtractionResult(
             endpoints=sorted_endpoints,
@@ -203,7 +254,9 @@ class RouteExtractor:
         with Timer() as timer:
             source = self.reader.read_code_string(code, target_name)
             result = self._parse_with_adapters([source])
-            sorted_endpoints = map_and_normalize_endpoints(result.endpoints)
+            sorted_endpoints = _attach_provenance(
+                map_and_normalize_endpoints(result.endpoints), [source]
+            )
 
         return ExtractionResult(
             endpoints=sorted_endpoints,

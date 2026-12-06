@@ -9,7 +9,7 @@ future AI enrichers without rewriting internal interfaces.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from speccraft.diagnostics import Diagnostic
@@ -96,6 +96,11 @@ class APIEndpoint(BaseModel):
     deprecated: bool = Field(default=False, description="Whether route is flagged as deprecated")
     source_file: str = Field(description="Relative path of file containing the route handler")
     line_number: int = Field(default=1, description="Line number of handler definition in source file")
+    end_line_number: Optional[int] = Field(default=None, description="Ending line number if known")
+    provenance: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Code-source traceability & origin metadata (kept separate from OpenAPI output)",
+    )
     enrichment_metadata: Dict[str, Any] = Field(
         default_factory=dict,
         description="Extension hook for AI enricher, custom tags, or manual overrides",
@@ -156,7 +161,19 @@ class ChangeType(str, Enum):
     REQUEST_BODY_MODIFIED = "request_body_modified"
     RESPONSE_CODE_ADDED = "response_code_added"
     RESPONSE_CODE_REMOVED = "response_code_removed"
+    RESPONSE_MODIFIED = "response_modified"
+    SECURITY_MODIFIED = "security_modified"
     METADATA_MODIFIED = "metadata_modified"
+    UNKNOWN_CONSTRUCT = "unknown_construct"
+
+
+ChangeSeverity = Literal[
+    "breaking",
+    "potentially_breaking",
+    "non_breaking",
+    "documentation_only",
+    "unknown",
+]
 
 
 class DiffChangeRecord(BaseModel):
@@ -167,6 +184,10 @@ class DiffChangeRecord(BaseModel):
     path: str = Field(description="Endpoint URL path")
     method: str = Field(description="HTTP method (e.g. 'get', 'post')")
     is_breaking: bool = Field(description="True if change breaks backward compatibility for API consumers")
+    severity: Optional[ChangeSeverity] = Field(
+        default=None,
+        description="Granular deterministic compatibility severity",
+    )
     description: str = Field(description="Human-readable explanation of the change")
     location: str = Field(description="JSON pointer or structural path in specification")
     details: Dict[str, Any] = Field(default_factory=dict, description="Detailed before/after metadata")
@@ -178,7 +199,10 @@ class DiffSummary(BaseModel):
 
     total_changes: int = 0
     breaking_changes: int = 0
+    potentially_breaking_changes: int = 0
     non_breaking_changes: int = 0
+    documentation_changes: int = 0
+    unknown_changes: int = 0
     added_endpoints: int = 0
     removed_endpoints: int = 0
     modified_endpoints: int = 0
@@ -190,5 +214,9 @@ class DiffReport(BaseModel):
 
     summary: DiffSummary = Field(default_factory=DiffSummary)
     changes: List[DiffChangeRecord] = Field(default_factory=list)
+    coverage_notes: List[str] = Field(
+        default_factory=list,
+        description="Explicit deterministic comparator coverage boundaries and unsupported constructs",
+    )
 
 

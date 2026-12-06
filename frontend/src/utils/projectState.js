@@ -1,4 +1,11 @@
-export const emptyMetadata = () => ({ schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [] });
+export const emptyMetadata = () => ({
+  schemas: {},
+  metrics: null,
+  diagnostics: [],
+  orphanedOverlayKeys: [],
+  previousEndpoints: [],
+  lastDriftCheckAt: null,
+});
 
 export function applyImport(state, incoming, revision) {
   const same = state.project?.origin === incoming.origin;
@@ -18,6 +25,7 @@ export function applyImport(state, incoming, revision) {
     endpoints: incoming.endpoints || [],
     specs: same ? state.specs : {},
     draft: same ? state.draft : null,
+    versions: same && Array.isArray(state.versions) ? state.versions : [],
     reviews: [],
     diff: null,
     parseMetadata: {
@@ -25,6 +33,8 @@ export function applyImport(state, incoming, revision) {
       metrics: incoming.metrics || null,
       diagnostics: incoming.diagnostics || [],
       orphanedOverlayKeys: incoming.orphanedOverlayKeys || [],
+      previousEndpoints: same ? state.endpoints || [] : [],
+      lastDriftCheckAt: same ? new Date().toISOString() : null,
     },
   };
 }

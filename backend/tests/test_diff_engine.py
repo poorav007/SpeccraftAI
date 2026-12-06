@@ -234,6 +234,87 @@ class TestSpecDiffEngine(unittest.TestCase):
         self.assertEqual(report.summary.non_breaking_changes, 2)
         self.assertEqual(report.summary.total_changes, 4)
 
+    def test_enum_security_documentation_and_unknown_composition(self):
+        v1 = {
+            "openapi": "3.0.3",
+            "components": {
+                "schemas": {
+                    "OrderReq": {
+                        "type": "object",
+                        "properties": {
+                            "status": {"type": "string", "enum": ["new", "paid", "archived"]}
+                        },
+                    }
+                }
+            },
+            "paths": {
+                "/orders": {
+                    "post": {
+                        "summary": "Old summary",
+                        "requestBody": {
+                            "required": True,
+                            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrderReq"}}},
+                        },
+                        "responses": {
+                            "200": {
+                                "description": "OK",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"oneOf": [{"type": "string"}, {"type": "integer"}]}
+                                    }
+                                },
+                            }
+                        },
+                    }
+                }
+            },
+        }
+        v2 = {
+            "openapi": "3.0.3",
+            "components": {
+                "schemas": {
+                    "OrderReq": {
+                        "type": "object",
+                        "properties": {
+                            "status": {"type": "string", "enum": ["new", "paid"]}
+                        },
+                    }
+                }
+            },
+            "paths": {
+                "/orders": {
+                    "post": {
+                        "summary": "New clearer summary",
+                        "security": [{"BearerAuth": []}],
+                        "requestBody": {
+                            "required": True,
+                            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OrderReq"}}},
+                        },
+                        "responses": {
+                            "200": {
+                                "description": "OK",
+                                "content": {
+                                    "application/json": {
+                                        "schema": {"oneOf": [{"type": "string"}]}
+                                    }
+                                },
+                            }
+                        },
+                    }
+                }
+            },
+        }
+        report = self.engine.compare(v1, v2)
+        severities = [c.severity for c in report.changes]
+        change_types = [c.change_type for c in report.changes]
+        self.assertIn("breaking", severities)
+        self.assertIn("documentation_only", severities)
+        self.assertIn("unknown", severities)
+        self.assertIn(ChangeType.SECURITY_MODIFIED, change_types)
+        self.assertGreaterEqual(report.summary.documentation_changes, 1)
+        self.assertGreaterEqual(report.summary.unknown_changes, 1)
+        self.assertTrue(len(report.coverage_notes) >= 1)
+
 
 if __name__ == "__main__":
     unittest.main()

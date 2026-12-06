@@ -111,6 +111,17 @@ export default function MetadataEditor({
       .map((t) => t.trim())
       .filter(Boolean);
 
+    const existingProv = endpoint.provenance || {};
+    const codeSummary = existingProv.code_summary ?? (existingProv.origin_type === "code-derived" ? endpoint.summary || "" : "");
+    const codeDescription =
+      existingProv.code_description ?? (existingProv.origin_type === "code-derived" ? endpoint.description || "" : "");
+    const codeTags = existingProv.code_tags ?? (existingProv.origin_type === "code-derived" ? endpoint.tags || [] : []);
+    const diverged =
+      Boolean(existingProv.origin_type === "code-derived" || existingProv.diverged_from_code) &&
+      (summary.trim() !== String(codeSummary || "").trim() ||
+        description.trim() !== String(codeDescription || "").trim() ||
+        JSON.stringify(parsedTags) !== JSON.stringify(codeTags || []));
+
     onSave({
       ...endpoint,
       operation_id: operationId.trim(),
@@ -118,6 +129,17 @@ export default function MetadataEditor({
       description: description.trim(),
       tags: parsedTags,
       _overlaySource: overlaySource,
+      provenance: {
+        ...existingProv,
+        origin_type: overlaySource === "ai-accepted" ? "ai-suggested" : "human-authored",
+        source_file: existingProv.source_file || endpoint.source_file || null,
+        line_number: existingProv.line_number || endpoint.line_number || null,
+        extraction_method: existingProv.extraction_method || "ast_extractor",
+        code_summary: codeSummary,
+        code_description: codeDescription,
+        code_tags: codeTags,
+        diverged_from_code: diverged,
+      },
     });
   }
 

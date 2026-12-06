@@ -15,9 +15,9 @@ from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field
-from speccraft.ai import get_enricher_service
+from speccraft.ai import AIEnricherService, get_enricher_service, validate_local_ai_url
 from speccraft.diff_engine import SpecDiffEngine
 from speccraft.exporters import (
     ExportManager,
@@ -80,6 +80,14 @@ class GitHubPRReviewRequest(BaseModel):
     decisions: List[Dict[str, Any]] = Field(default_factory=list)
     summary_note: Optional[str] = Field(default=None)
     github_token: Optional[str] = Field(default=None)
+
+
+class GitHubPRCompareRequest(BaseModel):
+    """Read-only comparison of a GitHub Pull Request or base/head branch pair."""
+    repo_or_pr_url: str = Field(..., min_length=1)
+    base_ref: Optional[str] = Field(default=None)
+    head_ref: Optional[str] = Field(default=None)
+    pr_number: Optional[int] = Field(default=None, ge=1)
 
 
 _GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -220,6 +228,52 @@ class SummarizeDiffRequest(BaseModel):
     """Request payload for AI diff summarization and mobile card generation."""
     summary: Dict[str, Any] = Field(default_factory=dict)
     changes: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class AssistantQueryRequest(BaseModel):
+    """Bounded contextual AI Assistant query payload."""
+    prompt: str = Field(..., min_length=1, max_length=2000)
+    project_id: Optional[str] = None
+    project_origin: Optional[str] = None
+    base_spec_revision: int = 0
+    screen: Literal["import", "analysis", "editor", "diff", "export"] = "import"
+    selected_endpoint: Optional[Dict[str, Any]] = None
+    spec_fragment: Optional[Dict[str, Any]] = None
+    project_summary: Dict[str, Any] = Field(default_factory=dict)
+    diagnostics: List[Dict[str, Any]] = Field(default_factory=list)
+    validation_errors: List[Dict[str, Any]] = Field(default_factory=list)
+    diff_summary: Optional[Dict[str, Any]] = None
+    diff_changes: List[Dict[str, Any]] = Field(default_factory=list)
+    diff_baseline_id: Optional[str] = None
+    diff_target_id: Optional[str] = None
+    quality_issues: List[Dict[str, Any]] = Field(default_factory=list)
+    source_evidence: List[Dict[str, Any]] = Field(default_factory=list)
+    history: List[Dict[str, str]] = Field(default_factory=list)
+
+
+def _build_enricher_from_request(request: Request) -> AIEnricherService:
+    """Resolve server-default or session BYOK headers safely without logging credentials."""
+    provider_hdr = (request.headers.get("X-SpecCraft-AI-Provider") or "").strip().lower()
+    key_hdr = (request.headers.get("X-SpecCraft-AI-Key") or "").strip()
+    ollama_hdr = (request.headers.get("X-SpecCraft-Ollama-Url") or "").strip()
+
+    if not provider_hdr or provider_hdr == "server":
+        return get_enricher_service()
+
+    if provider_hdr == "ollama":
+        try:
+            clean_url = validate_local_ai_url(ollama_hdr)
+        except ValueError as err:
+            return AIEnricherService(ai_provider="local", explicit_provider_error=str(err))
+        return AIEnricherService(ai_base_url=clean_url, api_key="", ai_provider="local")
+
+    if provider_hdr in {"gemini", "openai"}:
+        return AIEnricherService(ai_base_url="", api_key=key_hdr, ai_provider=provider_hdr)
+
+    return AIEnricherService(
+        ai_provider=provider_hdr,
+        explicit_provider_error=f"Unsupported AI provider '{provider_hdr}'.",
+    )
 
 
 @api_router.get("/health", summary="Health Check")
@@ -374,6 +428,127 @@ async def parse_github_repo(payload: GitHubParseRequest) -> Dict[str, Any]:
 
     result = get_overlay_store(payload.project_id).apply_to_extraction_result(result)
     return result.model_dump()
+
+
+@api_router.post(
+    "/github/pr-compare",
+    summary="Read-Only GitHub PR / Base-vs-Head API Contract Review",
+    response_model=Dict[str, Any],
+)
+async def compare_github_pr(payload: GitHubPRCompareRequest) -> Dict[str, Any]:
+    """Compare two GitHub refs or an accessible public PR without posting external comments."""
+    raw_url = str(payload.repo_or_pr_url or "").strip()
+    pr_match = re.match(
+        r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/pull/(\d+)(?:/.*)?$",
+        raw_url,
+    )
+    if pr_match:
+        owner, repo, pr_num = pr_match.group(1), pr_match.group(2), int(pr_match.group(3))
+    else:
+        try:
+            owner, repo, _ = parse_github_repo_url(raw_url)
+        except ValueError as err:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
+        pr_num = payload.pr_number
+
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "SpecCraft-AI"}
+    token = os.getenv("GITHUB_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    base_ref = (payload.base_ref or "").strip() or None
+    head_ref = (payload.head_ref or "").strip() or None
+    base_sha = None
+    head_sha = None
+
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+        if pr_num and (not base_ref or not head_ref):
+            pr_url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{pr_num}"
+            try:
+                pr_resp = await client.get(pr_url, headers=headers)
+            except httpx.HTTPError as err:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to query GitHub PR: {err}")
+            if pr_resp.status_code == 404:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Pull request #{pr_num} on '{owner}/{repo}' was not found or is private.")
+            if pr_resp.status_code in (403, 429):
+                raise HTTPException(status_code=pr_resp.status_code, detail="GitHub API rate limit or permission denied when reading PR metadata.")
+            if pr_resp.status_code >= 400:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub PR lookup failed (HTTP {pr_resp.status_code}).")
+            pr_data = pr_resp.json()
+            base_sha = pr_data.get("base", {}).get("sha")
+            head_sha = pr_data.get("head", {}).get("sha")
+            base_ref = base_ref or base_sha or pr_data.get("base", {}).get("ref")
+            head_ref = head_ref or head_sha or pr_data.get("head", {}).get("ref")
+
+        if not base_ref or not head_ref:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Provide a Pull Request URL/number or both base and head refs to compare.",
+            )
+        if base_ref == head_ref:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Base ref and head ref cannot be identical ('{base_ref}').",
+            )
+
+        async def fetch_zip(ref_name: str) -> bytes:
+            z_url = f"https://api.github.com/repos/{owner}/{repo}/zipball/{ref_name}"
+            try:
+                r = await client.get(z_url, headers=headers)
+            except httpx.HTTPError as err:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to download '{ref_name}': {err}")
+            if r.status_code == 404:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Ref '{ref_name}' on '{owner}/{repo}' not found or private.")
+            if r.status_code in (403, 429):
+                raise HTTPException(status_code=r.status_code, detail=f"GitHub API rate limit or access denied for '{ref_name}'.")
+            if r.status_code >= 400:
+                raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"GitHub archive download failed (HTTP {r.status_code}).")
+            if len(r.content) > MAX_ARCHIVE_SIZE_BYTES:
+                raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=f"Archive for '{ref_name}' exceeds 10 MB limit.")
+            return r.content
+
+        base_bytes = await fetch_zip(base_ref)
+        head_bytes = await fetch_zip(head_ref)
+
+    extractor = RouteExtractor()
+    base_res = extractor.extract_from_zip(base_bytes)
+    head_res = extractor.extract_from_zip(head_bytes)
+
+    base_spec = OpenAPIGenerator(title=f"{owner}/{repo} ({base_ref})").generate(base_res)
+    head_spec = OpenAPIGenerator(title=f"{owner}/{repo} ({head_ref})").generate(head_res)
+    diff_report = SpecDiffEngine().compare(base_spec, head_spec).model_dump()
+
+    summary = diff_report.get("summary", {})
+    breaking_lines = [
+        f"- **BREAKING** `{c.get('method', '').upper()} {c.get('path', '/')}`: {c.get('description', '')}"
+        for c in diff_report.get("changes", [])
+        if c.get("is_breaking")
+    ][:10]
+    md_lines = [
+        f"## SpecCraft AI — Read-Only API Contract Review (`{owner}/{repo}`)",
+        f"- **Base**: `{base_ref}`" + (f" (`{base_sha[:7]}`)" if base_sha else ""),
+        f"- **Head**: `{head_ref}`" + (f" (`{head_sha[:7]}`)" if head_sha else ""),
+        f"- **Summary**: {summary.get('total_changes', 0)} change(s) — **{summary.get('breaking_changes', 0)} breaking**, {summary.get('non_breaking_changes', 0)} non-breaking",
+    ]
+    if breaking_lines:
+        md_lines.extend(["", "### Breaking Changes", *breaking_lines])
+    if diff_report.get("coverage_notes"):
+        md_lines.extend(["", "### Coverage Notes", *[f"- {n}" for n in diff_report["coverage_notes"][:5]]])
+
+    return {
+        "read_only": True,
+        "owner": owner,
+        "repo": repo,
+        "pr_number": pr_num,
+        "base_ref": base_ref,
+        "head_ref": head_ref,
+        "base_sha": base_sha,
+        "head_sha": head_sha,
+        "base_spec": base_spec,
+        "head_spec": head_spec,
+        "diff_report": diff_report,
+        "comment_markdown": "\n".join(md_lines),
+    }
 
 
 @api_router.post(
@@ -560,9 +735,12 @@ async def export_documentation_bundle(payload: ExportSpecRequest) -> Response:
     summary="Suggest OpenAPI Endpoint Documentation with AI",
     response_model=Dict[str, Any],
 )
-async def ai_enrich_endpoint(payload: EnrichEndpointRequest) -> Dict[str, Any]:
+async def ai_enrich_endpoint(
+    payload: EnrichEndpointRequest,
+    request: Request,
+) -> Dict[str, Any]:
     """Generate human-reviewable summary, description, and tag suggestions without altering AST facts."""
-    service = get_enricher_service()
+    service = _build_enricher_from_request(request)
     proposal = await service.enrich_endpoint_docs(payload.model_dump())
     return proposal.model_dump()
 
@@ -572,9 +750,12 @@ async def ai_enrich_endpoint(payload: EnrichEndpointRequest) -> Dict[str, Any]:
     summary="Explain a Schema Field or Parameter with AI",
     response_model=Dict[str, Any],
 )
-async def ai_explain_schema_field(payload: ExplainSchemaFieldRequest) -> Dict[str, Any]:
+async def ai_explain_schema_field(
+    payload: ExplainSchemaFieldRequest,
+    request: Request,
+) -> Dict[str, Any]:
     """Generate a plain-language explanation and example value for a field."""
-    service = get_enricher_service()
+    service = _build_enricher_from_request(request)
     explanation = await service.explain_schema_field(payload.model_dump())
     return explanation.model_dump()
 
@@ -584,11 +765,29 @@ async def ai_explain_schema_field(payload: ExplainSchemaFieldRequest) -> Dict[st
     summary="Summarize OpenAPI Spec Changes & Generate Mobile Review Cards",
     response_model=Dict[str, Any],
 )
-async def ai_summarize_diff(payload: SummarizeDiffRequest) -> Dict[str, Any]:
+async def ai_summarize_diff(
+    payload: SummarizeDiffRequest,
+    request: Request,
+) -> Dict[str, Any]:
     """Generate an executive diff summary plus mobile-ready cards array with payload size caps."""
-    service = get_enricher_service()
+    service = _build_enricher_from_request(request)
     summary = await service.summarize_diff(payload.model_dump())
     return summary.model_dump()
+
+
+@api_router.post(
+    "/ai/assistant",
+    summary="Contextual AI Assistant Query & Reviewable Doc Patch",
+    response_model=Dict[str, Any],
+)
+async def ai_assistant_query(
+    payload: AssistantQueryRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    """Handle contextual AI Assistant questions with secret redaction and validated output."""
+    service = _build_enricher_from_request(request)
+    response = await service.answer_assistant_query(payload.model_dump())
+    return response.model_dump()
 
 
 @api_router.post(

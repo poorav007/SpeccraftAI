@@ -9,16 +9,20 @@ import {
   GitBranch,
   Layers,
   LayoutList,
+  Network,
   Search,
   Sparkles,
   X,
 } from "lucide-react";
+import ApiDependencyGraph from "../components/analysis/ApiDependencyGraph.jsx";
 import EndpointInspector from "../components/analysis/EndpointInspector.jsx";
 import MetadataEditor from "../components/analysis/MetadataEditor.jsx";
 import ParameterInspector from "../components/analysis/ParameterInspector.jsx";
 import RouteTable from "../components/analysis/RouteTable.jsx";
 import { enrichEndpointDocs } from "../services/apiClient.js";
 import { bulkEnrichEndpoints, getEndpointKey, getUndocumentedEndpoints } from "../utils/aiHelpers.js";
+import { analyzeDocumentationQuality } from "../utils/docQuality.js";
+import { detectDocumentationDrift } from "../utils/driftDetector.js";
 import {
   computeMethodStats,
   extractAllTags,
@@ -60,6 +64,9 @@ export default function AstAnalysisPage({
   metrics = null,
   diagnostics = [],
   orphanedOverlayKeys = [],
+  previousEndpoints = [],
+  lastDriftCheckAt = null,
+  onDismissDrift,
   explorerState: controlledExplorerState,
   onExplorerStateChange,
   onDismissOrphanedKey,
@@ -68,6 +75,7 @@ export default function AstAnalysisPage({
   onInspectInSpec,
   onTestInReference,
   onAskAiAboutEndpoint,
+  onAskAiAboutQualityIssue,
   onNavigate,
 }) {
   const [localExplorerState, setLocalExplorerState] = useState({
@@ -93,6 +101,9 @@ export default function AstAnalysisPage({
   const [saveToast, setSaveToast] = useState(null);
   const [bulkEnriching, setBulkEnriching] = useState(false);
   const [bulkProgress, setBulkProgress] = useState({ completed: 0, total: 0 });
+  const [showQualityPanel, setShowQualityPanel] = useState(true);
+  const [qualitySeverityFilter, setQualitySeverityFilter] = useState("all");
+  const [qualityCategoryFilter, setQualityCategoryFilter] = useState("all");
   const openerRef = useRef(null);
   const bulkAbortRef = useRef(null);
 
@@ -101,6 +112,26 @@ export default function AstAnalysisPage({
   const methodStats = useMemo(() => computeMethodStats(endpoints), [endpoints]);
   const allTags = useMemo(() => extractAllTags(endpoints), [endpoints]);
   const undocumentedCount = useMemo(() => getUndocumentedEndpoints(endpoints).length, [endpoints]);
+  const qualityReport = useMemo(() => analyzeDocumentationQuality(spec, endpoints), [spec, endpoints]);
+  const driftReport = useMemo(() => {
+    if (!Array.isArray(previousEndpoints) || previousEndpoints.length === 0) return null;
+    return detectDocumentationDrift({
+      previousEndpoints,
+      currentEndpoints: endpoints,
+      currentSpec: spec,
+      sourceRevision: project?.sourceRevision || null,
+      diagnostics,
+    });
+  }, [previousEndpoints, endpoints, spec, project?.sourceRevision, diagnostics]);
+  const filteredQualityIssues = useMemo(
+    () =>
+      qualityReport.issues.filter((issue) => {
+        if (qualitySeverityFilter !== "all" && issue.severity !== qualitySeverityFilter) return false;
+        if (qualityCategoryFilter !== "all" && issue.category !== qualityCategoryFilter) return false;
+        return true;
+      }),
+    [qualityReport.issues, qualitySeverityFilter, qualityCategoryFilter]
+  );
 
   const filteredEndpoints = useMemo(
     () =>
@@ -221,6 +252,15 @@ export default function AstAnalysisPage({
               >
                 <LayoutList size={13} aria-hidden="true" />
                 <span>Table</span>
+              </button>
+              <button
+                type="button"
+                className={`sc-segmented-btn ${explorerState.layoutMode === "graph" ? "active" : ""}`}
+                aria-pressed={explorerState.layoutMode === "graph"}
+                onClick={() => setExplorerState({ ...explorerState, layoutMode: "graph" })}
+              >
+                <Network size={13} aria-hidden="true" />
+                <span>Dependency Graph</span>
               </button>
             </div>
           )}
@@ -374,6 +414,210 @@ export default function AstAnalysisPage({
         </div>
       )}
 
+      {/* Task 4.2: Documentation Drift Detection Summary */}
+      {driftReport && (
+        <section className="sc-card p-3 mb-4 border-warning" aria-label="Documentation drift detection">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div className="d-flex flex-wrap align-items-center gap-2">
+              <h2 className="h6 mb-0 fw-bold">Documentation Drift Check</h2>
+              <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle sc-tabular-nums">
+                +{driftReport.summary.added} added · -{driftReport.summary.removed} removed · ~{driftReport.summary.contractChanged} contract · {driftReport.summary.docDiverged} doc overrides
+              </span>
+              {lastDriftCheckAt && (
+                <span className="text-muted small">Checked {new Date(lastDriftCheckAt).toLocaleTimeString()}</span>
+              )}
+            </div>
+            <div className="d-flex gap-2">
+              {onNavigate && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-primary py-0 px-2"
+                  onClick={() => onNavigate("editor")}
+                >
+                  Review &amp; Sync Spec
+                </button>
+              )}
+              {onDismissDrift && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary py-0 px-2"
+                  onClick={onDismissDrift}
+                >
+                  Keep Current Docs
+                </button>
+              )}
+            </div>
+          </div>
+
+          {driftReport.extractionIncomplete && (
+            <div className="alert alert-danger py-2 px-3 small mb-2">
+              Extraction returned errors or zero routes; existing documentation was preserved to prevent mass deletion.
+            </div>
+          )}
+
+          {driftReport.ambiguousMatches.length > 0 && (
+            <div className="alert alert-warning py-2 px-3 small mb-0">
+              <strong>Ambiguous route matches (human review required):</strong>{" "}
+              {driftReport.ambiguousMatches.map((m) => `${m.removedKey} -> ${m.addedKey} (${m.reason})`).join("; ")}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Task 3.4: Deterministic Documentation Quality Panel */}
+      {(endpoints.length > 0 || spec) && (
+        <section className="sc-card p-3 mb-4" aria-label="Documentation quality report">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div className="d-flex flex-wrap align-items-center gap-2">
+              <h2 className="h6 mb-0 fw-bold">Documentation Quality</h2>
+              <span className="badge bg-primary-subtle text-primary border border-primary-subtle sc-tabular-nums">
+                {qualityReport.passedChecks}/{qualityReport.totalApplicable} applicable checks ({qualityReport.completenessPercent}%)
+              </span>
+              <span className="badge bg-secondary-subtle text-secondary border border-secondary-subtle">
+                Completeness only · separate from OpenAPI validity
+              </span>
+            </div>
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              {showQualityPanel && (
+                <>
+                  <select
+                    className="form-select form-select-sm"
+                    style={{ width: "auto" }}
+                    aria-label="Filter quality issues by severity"
+                    value={qualitySeverityFilter}
+                    onChange={(e) => setQualitySeverityFilter(e.target.value)}
+                  >
+                    <option value="all">All Severities ({qualityReport.issues.length})</option>
+                    <option value="error">Errors</option>
+                    <option value="warning">Warnings</option>
+                    <option value="info">Info</option>
+                  </select>
+                  <select
+                    className="form-select form-select-sm"
+                    style={{ width: "auto" }}
+                    aria-label="Filter quality issues by category"
+                    value={qualityCategoryFilter}
+                    onChange={(e) => setQualityCategoryFilter(e.target.value)}
+                  >
+                    <option value="all">All Categories</option>
+                    <option value="missing-doc">Missing Endpoint Docs</option>
+                    <option value="missing-param-doc">Missing Param Docs</option>
+                    <option value="missing-schema-doc">Missing Schema Docs</option>
+                    <option value="missing-example">Missing Examples</option>
+                    <option value="missing-response-doc">Missing Response Docs</option>
+                    <option value="duplicate-operation-id">Duplicate operationId</option>
+                    <option value="undocumented-auth">Undocumented Auth</option>
+                  </select>
+                </>
+              )}
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
+                aria-expanded={showQualityPanel}
+                onClick={() => setShowQualityPanel((v) => !v)}
+              >
+                {showQualityPanel ? "Hide Details" : `Show Issues (${qualityReport.issues.length})`}
+              </button>
+            </div>
+          </div>
+
+          {showQualityPanel && (
+            <div className="mt-3">
+              {filteredQualityIssues.length === 0 ? (
+                <div className="small text-success d-flex align-items-center gap-2">
+                  <CheckCircle2 size={14} aria-hidden="true" />
+                  <span>
+                    {qualityReport.issues.length === 0
+                      ? "All applicable documentation completeness checks passed."
+                      : "No issues match the selected filters."}
+                  </span>
+                </div>
+              ) : (
+                <div className="d-flex flex-column gap-2" style={{ maxHeight: "220px", overflowY: "auto" }}>
+                  {filteredQualityIssues.map((issue) => {
+                    const sevBadge =
+                      issue.severity === "error"
+                        ? "bg-danger-subtle text-danger border-danger-subtle"
+                        : issue.severity === "warning"
+                          ? "bg-warning-subtle text-warning-emphasis border-warning-subtle"
+                          : "bg-info-subtle text-info-emphasis border-info-subtle";
+                    const targetEp =
+                      issue.method && issue.path
+                        ? endpoints.find(
+                            (ep) =>
+                              String(ep.method || "").toUpperCase() === String(issue.method).toUpperCase() &&
+                              ep.path === issue.path
+                          )
+                        : null;
+                    return (
+                      <div
+                        key={issue.id}
+                        className="p-2 rounded border d-flex flex-wrap justify-content-between align-items-center gap-2 small"
+                        style={{ background: "var(--sc-elevated)" }}
+                      >
+                        <div className="d-flex flex-wrap align-items-center gap-2">
+                          <span className={`badge border text-uppercase ${sevBadge}`}>{issue.severity}</span>
+                          <span className="badge bg-secondary-subtle text-secondary border">{issue.category}</span>
+                          {issue.path && (
+                            <code>
+                              {issue.method ? `${issue.method} ` : ""}
+                              {issue.path}
+                            </code>
+                          )}
+                          <span>{issue.reason || issue.message}</span>
+                        </div>
+                        <div className="d-flex align-items-center gap-1">
+                          {targetEp ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-secondary py-0 px-2"
+                              onClick={() =>
+                                setExplorerState({
+                                  ...explorerState,
+                                  layoutMode: "explorer",
+                                  selectedKey: getEndpointKey(targetEp),
+                                  activeTab: "overview",
+                                })
+                              }
+                            >
+                              Inspect
+                            </button>
+                          ) : (
+                            onInspectInSpec && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary py-0 px-2"
+                                onClick={() => onInspectInSpec(null)}
+                              >
+                                Open Spec
+                              </button>
+                            )
+                          )}
+                          {(onAskAiAboutQualityIssue || onAskAiAboutEndpoint) && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-primary py-0 px-2"
+                              onClick={() =>
+                                onAskAiAboutQualityIssue
+                                  ? onAskAiAboutQualityIssue(issue, targetEp || null)
+                                  : onAskAiAboutEndpoint?.(targetEp || null, `Help fix quality issue: ${issue.reason || issue.message}`)
+                              }
+                            >
+                              <Sparkles size={11} aria-hidden="true" />
+                              <span className="ms-1">Fix with AI</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Empty State */}
       {endpoints.length === 0 ? (
         <div className="sc-card sc-dropzone text-center p-5">
@@ -391,6 +635,32 @@ export default function AstAnalysisPage({
             </button>
           )}
         </div>
+      ) : explorerState.layoutMode === "graph" ? (
+        /* Task 4.3: React Flow API Dependency Visualization */
+        <ApiDependencyGraph
+          endpoints={endpoints}
+          spec={spec}
+          schemas={schemas}
+          onInspectEndpoint={(ep) => {
+            const match = endpoints.find(
+              (item) =>
+                String(item.method || "").toUpperCase() === String(ep.method || "").toUpperCase() &&
+                item.path === ep.path
+            );
+            setExplorerState({
+              ...explorerState,
+              layoutMode: "explorer",
+              selectedKey: match ? getEndpointKey(match) : explorerState.selectedKey,
+              activeTab: "overview",
+            });
+          }}
+          onAskAiAboutNode={(node) => {
+            onAskAiAboutEndpoint?.(
+              null,
+              `Explain the dependencies and relationships for ${node.data.kind} '${node.data.label}'.`
+            );
+          }}
+        />
       ) : explorerState.layoutMode === "table" ? (
         /* Preserved AST Route Table View */
         <RouteTable

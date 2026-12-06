@@ -10,7 +10,9 @@ import SpecificationDiffPage from "./pages/SpecificationDiffPage.jsx";
 import SpecificationEditorPage from "./pages/SpecificationEditorPage.jsx";
 import { checkBackendHealth, deleteOverlayEntry, saveOverlayEntry } from "./services/apiClient.js";
 import { getEndpointKey } from "./utils/aiHelpers.js";
+import { applySelectedAiPatchEdits } from "./utils/aiPatch.js";
 import { loadState, createDefaultState, saveState, getStorageWarning } from "./utils/localStorage.js";
+import { appendVersionSnapshot, createVersionSnapshot } from "./utils/projectHistory.js";
 import { applyImport, applyDraft, emptyMetadata } from "./utils/projectState.js";
 import { updateEndpointMetadata } from "./utils/routeHelpers.js";
 
@@ -104,6 +106,8 @@ export default function App() {
   );
   const [specViewRequest, setSpecViewRequest] = useState({ mode: "split", path: null, nonce: 0 });
   const [aiExternalPrompt, setAiExternalPrompt] = useState(null);
+  const [aiEndpointCleared, setAiEndpointCleared] = useState(false);
+  const [lastPatchUndo, setLastPatchUndo] = useState(null);
   const aiLauncherRef = useRef(null);
   const [theme, setTheme] = useState(readInitialTheme);
   const parseMetadata = state.parseMetadata || emptyMetadata();
@@ -165,6 +169,8 @@ export default function App() {
   const activeProjectId = state.project?.projectId;
   useEffect(() => {
     setExplorerState(createDefaultExplorerState(currentState.current.endpoints || []));
+    setLastPatchUndo(null);
+    setAiEndpointCleared(false);
   }, [activeProjectId]);
 
   // Keep selectedKey valid if endpoints update within the same project
@@ -179,10 +185,13 @@ export default function App() {
     });
   }, [state.endpoints]);
 
+  const currentSpecRevision = Number(state.project?.specRevision || 1);
+
   const activeEndpointForAi = useMemo(() => {
+    if (aiEndpointCleared) return null;
     const eps = state.endpoints || [];
     return eps.find((ep) => getEndpointKey(ep) === explorerState.selectedKey) || null;
-  }, [state.endpoints, explorerState.selectedKey]);
+  }, [aiEndpointCleared, state.endpoints, explorerState.selectedKey]);
 
   // Sync theme token attribute + <meta name="color-scheme"> + cross-tab storage
   useEffect(() => {
@@ -349,8 +358,198 @@ export default function App() {
     if (!window.confirm("Reset the workspace and discard its specification and draft?")) return;
     setWorkspaceEpoch((value) => value + 1);
     setFocusMode(false);
+    setLastPatchUndo(null);
     commit(createDefaultState());
     setActiveScreen("import");
+  }
+
+  function handleApplyAiPatch(patch, selectedEditIds) {
+    const prev = currentState.current;
+    const activeSpec = prev.specs?.["parsed-preview"] || null;
+    const result = applySelectedAiPatchEdits({
+      patch,
+      selectedEditIds,
+      currentRevision: Number(prev.project?.specRevision || 1),
+      spec: activeSpec,
+      endpoints: prev.endpoints || [],
+    });
+    if (!result.ok) {
+      toast.warning(result.error || "Patch could not be applied.");
+      return result;
+    }
+
+    const undoSnapshot = {
+      snapshot: result.snapshot,
+      draft: prev.draft || null,
+      specRevision: Number(prev.project?.specRevision || 1),
+      appliedCount: result.appliedCount,
+    };
+
+    const nextSpecText = result.nextSpec ? JSON.stringify(result.nextSpec, null, 2) : prev.draft?.text || "";
+    const nextDraft = result.nextSpec
+      ? {
+          format: "json",
+          text: nextSpecText,
+          status: "valid",
+          validation: {
+            is_valid: true,
+            errors: [],
+            warnings: prev.draft?.validation?.warnings || [],
+          },
+        }
+      : prev.draft;
+
+    const baseApplied = result.nextSpec
+      ? applyDraft(
+          { ...prev, endpoints: result.nextEndpoints },
+          nextDraft,
+          result.nextSpec
+        )
+      : {
+          ...prev,
+          endpoints: result.nextEndpoints,
+          diff: null,
+          project: {
+            ...prev.project,
+            specRevision: Number(prev.project?.specRevision || 1) + 1,
+          },
+        };
+
+    // Ensure specRevision is strictly > previous revision even if nextSpec matched prior draft text
+    const nextRev = Math.max(
+      Number(prev.project?.specRevision || 1) + 1,
+      Number(baseApplied.project?.specRevision || 1)
+    );
+    commit({
+      ...baseApplied,
+      project: {
+        ...baseApplied.project,
+        specRevision: nextRev,
+      },
+    });
+    setLastPatchUndo(undoSnapshot);
+    toast.success(`Applied ${result.appliedCount} approved AI documentation edit(s).`);
+    return result;
+  }
+
+  function handleUndoAiPatch() {
+    if (!lastPatchUndo) return;
+    const prev = currentState.current;
+    const { snapshot, draft: prevDraft, specRevision: prevRev } = lastPatchUndo;
+    const nextSpecs = snapshot?.spec
+      ? { ...prev.specs, "parsed-preview": snapshot.spec }
+      : prev.specs;
+    commit({
+      ...prev,
+      endpoints: snapshot?.endpoints || prev.endpoints,
+      specs: nextSpecs,
+      draft: prevDraft,
+      diff: null,
+      project: {
+        ...prev.project,
+        specRevision: Number(prev.project?.specRevision || prevRev || 1) + 1,
+      },
+    });
+    setLastPatchUndo(null);
+    toast.info("Reverted the last applied AI documentation patch.");
+  }
+
+  function handleDismissDrift() {
+    const prev = currentState.current;
+    commit({
+      ...prev,
+      parseMetadata: {
+        ...prev.parseMetadata,
+        previousEndpoints: [],
+      },
+    });
+    toast.info("Kept current documentation and cleared drift notice.");
+  }
+
+  function handleSaveVersion(label = "") {
+    const prev = currentState.current;
+    const activeSpec = prev.specs?.["parsed-preview"];
+    if (!activeSpec) {
+      toast.warning("No valid specification is loaded to save as a version.");
+      return;
+    }
+    const existingVersions = Array.isArray(prev.versions) ? prev.versions : [];
+    const snapshot = createVersionSnapshot({
+      spec: activeSpec,
+      project: prev.project,
+      label,
+      authorSource: "human",
+      parentId: existingVersions[0]?.id || null,
+    });
+    if (!snapshot) return;
+    const { versions, trimmedCount } = appendVersionSnapshot(existingVersions, snapshot);
+    const result = commit({ ...prev, versions });
+    if (result.ok) {
+      toast.success(
+        trimmedCount > 0
+          ? `Saved version '${snapshot.label}' (trimmed ${trimmedCount} oldest snapshot).`
+          : `Saved version '${snapshot.label}'.`
+      );
+    }
+  }
+
+  function handleRestoreVersion(version) {
+    if (!version?.spec) return;
+    const prev = currentState.current;
+    const restoredText = JSON.stringify(version.spec, null, 2);
+    const nextDraft = {
+      format: "json",
+      text: restoredText,
+      status: "valid",
+      validation: { is_valid: true, errors: [], warnings: [] },
+    };
+    const nextState = applyDraft(prev, nextDraft, version.spec);
+    const nextRev = Math.max(
+      Number(prev.project?.specRevision || 1) + 1,
+      Number(nextState.project?.specRevision || 1)
+    );
+    commit({
+      ...nextState,
+      project: { ...nextState.project, specRevision: nextRev },
+    });
+    toast.success(`Restored '${version.label}' as new revision ${nextRev} (prior history preserved).`);
+  }
+
+  function handleCompareVersion(version) {
+    if (!version?.spec) return;
+    const prev = currentState.current;
+    const baselineText = JSON.stringify(version.spec, null, 2);
+    const targetText = JSON.stringify(prev.specs?.["parsed-preview"] || version.spec, null, 2);
+    commit({
+      ...prev,
+      diff: {
+        report: null,
+        baselineText,
+        targetText,
+      },
+    });
+    setActiveScreen("diff");
+  }
+
+  function handleFocusEvidence(evidenceItem) {
+    const eps = currentState.current.endpoints || [];
+    const desc = String(evidenceItem?.description || "").toLowerCase();
+    const srcId = String(evidenceItem?.sourceId || "");
+    const filePart = srcId.split(":")[0];
+    const match = eps.find((ep) => {
+      const label = `${String(ep.method || "").toLowerCase()} ${String(ep.path || "").toLowerCase()}`;
+      return (desc && desc.includes(label)) || (filePart && ep.source_file === filePart);
+    });
+    if (match) {
+      setAiEndpointCleared(false);
+      setExplorerState((prev) => ({
+        ...prev,
+        layoutMode: "explorer",
+        selectedKey: getEndpointKey(match),
+        activeTab: "source",
+      }));
+    }
+    setActiveScreen("analysis");
   }
 
   function handleToggleTheme() {
@@ -419,12 +618,26 @@ export default function App() {
         onWidthChange={setAiSidebarWidth}
         onClose={() => handleToggleAiCopilot(false)}
         key={state.project.projectId}
+        project={{
+          id: state.project.projectId,
+          title: state.project.name || state.specs?.["parsed-preview"]?.info?.title,
+          origin: state.project.origin,
+          ref: state.project.ref,
+        }}
+        specRevision={currentSpecRevision}
+        screen={activeScreen}
         diffReport={state.diff?.report || null}
         endpoints={state.endpoints || []}
         schemas={parseMetadata.schemas}
         spec={state.specs?.["parsed-preview"] || null}
+        validationReport={state.draft?.validation || null}
         activeEndpoint={activeEndpointForAi}
         externalPrompt={aiExternalPrompt}
+        onClearActiveEndpoint={() => setAiEndpointCleared(true)}
+        onFocusEndpoint={handleFocusEvidence}
+        onApplyAiPatch={handleApplyAiPatch}
+        onUndoAiPatch={handleUndoAiPatch}
+        lastPatchUndo={lastPatchUndo}
         onNavigate={(screenId) => setActiveScreen(screenId)}
       />
 
@@ -500,24 +713,47 @@ export default function App() {
               metrics={parseMetadata.metrics}
               diagnostics={parseMetadata.diagnostics}
               orphanedOverlayKeys={parseMetadata.orphanedOverlayKeys}
+              previousEndpoints={parseMetadata.previousEndpoints || []}
+              lastDriftCheckAt={parseMetadata.lastDriftCheckAt || null}
+              onDismissDrift={handleDismissDrift}
               explorerState={explorerState}
-              onExplorerStateChange={setExplorerState}
+              onExplorerStateChange={(next) => {
+                setAiEndpointCleared(false);
+                setExplorerState(next);
+              }}
               onDismissOrphanedKey={handleDismissOrphanedKey}
               onUpdateEndpoint={handleUpdateEndpoint}
               onBulkUpdateEndpoints={handleBulkUpdateEndpoints}
               onInspectInSpec={(ep) => {
-                setSpecViewRequest({ mode: "split", path: ep.path, nonce: Date.now() });
+                setSpecViewRequest({ mode: "split", path: ep?.path || null, nonce: Date.now() });
                 setActiveScreen("editor");
               }}
               onTestInReference={(ep) => {
                 setSpecViewRequest({ mode: "swagger", path: ep.path, nonce: Date.now() });
                 setActiveScreen("editor");
               }}
-              onAskAiAboutEndpoint={(ep) => {
-                const methodUpper = (ep.method || "").toUpperCase();
+              onAskAiAboutEndpoint={(ep, customPrompt) => {
+                setAiEndpointCleared(false);
+                if (ep) {
+                  setExplorerState((prev) => ({ ...prev, selectedKey: getEndpointKey(ep) }));
+                }
+                const methodUpper = ep ? (ep.method || "").toUpperCase() : "";
                 setAiExternalPrompt({
                   id: Date.now(),
-                  text: `Explain ${methodUpper} ${ep.path}, its parameters, and any missing documentation.`,
+                  text:
+                    customPrompt ||
+                    `Explain ${methodUpper} ${ep.path}, its parameters, and any missing documentation.`,
+                });
+                handleToggleAiCopilot(true);
+              }}
+              onAskAiAboutQualityIssue={(issue, ep) => {
+                setAiEndpointCleared(false);
+                if (ep) {
+                  setExplorerState((prev) => ({ ...prev, selectedKey: getEndpointKey(ep) }));
+                }
+                setAiExternalPrompt({
+                  id: Date.now(),
+                  text: `Suggest a documentation patch to fix this quality finding: ${issue.reason || issue.message}${issue.path ? ` (${issue.method ? `${issue.method} ` : ""}${issue.path})` : ""}.`,
                 });
                 handleToggleAiCopilot(true);
               }}
@@ -536,6 +772,10 @@ export default function App() {
               focusPath={specViewRequest.nonce ? specViewRequest.path : null}
               focusMode={focusMode}
               onToggleFocusMode={() => setFocusMode((v) => !v)}
+              versions={state.versions || []}
+              onSaveVersion={handleSaveVersion}
+              onRestoreVersion={handleRestoreVersion}
+              onCompareVersion={handleCompareVersion}
               onDraftChange={(draft, document) => commit(applyDraft(currentState.current, draft, document))}
               onSaveSpec={() =>
                 commit({
@@ -553,8 +793,17 @@ export default function App() {
           {activeScreen === "diff" && (
             <SpecificationDiffPage
               currentSpec={state.specs?.["parsed-preview"] || null}
+              specRevision={currentSpecRevision}
+              versions={state.versions || []}
               savedDiff={state.diff}
               onDiffChange={(diff) => commit({ ...currentState.current, diff })}
+              onAskAiAboutChange={(change) => {
+                setAiExternalPrompt({
+                  id: Date.now(),
+                  text: `Explain consumer impact and migration guidance for ${change.method || ""} ${change.path || ""} (${change.severity || (change.is_breaking ? "breaking" : "non_breaking")}): ${change.description}`,
+                });
+                handleToggleAiCopilot(true);
+              }}
               onNavigate={setActiveScreen}
             />
           )}

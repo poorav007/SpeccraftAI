@@ -3,13 +3,14 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Copy,
   MapPin,
   Search,
   Sparkles,
 } from "lucide-react";
-import { summarizeSpecDiff } from "../../services/apiClient.js";
+import { queryAiAssistant, summarizeSpecDiff } from "../../services/apiClient.js";
 import { buildOfflineDiffSummary, getProviderBadge } from "../../utils/aiHelpers.js";
-import { getBreakingBadge, getChangeBadge } from "../../utils/diffHelpers.js";
+import { getChangeBadge, getSeverityBadge } from "../../utils/diffHelpers.js";
 import { getMethodBadgeClass } from "../../utils/routeHelpers.js";
 
 function parseCardEndpoint(endpointStr = "") {
@@ -24,23 +25,57 @@ function parseCardEndpoint(endpointStr = "") {
   };
 }
 
+function buildDefaultReleaseNotes(summaryObj) {
+  if (!summaryObj) return "";
+  const lines = [`## API Release Notes`, "", summaryObj.executive_summary || ""];
+  if (Array.isArray(summaryObj.migration_steps) && summaryObj.migration_steps.length > 0) {
+    lines.push("", "### Migration Steps");
+    summaryObj.migration_steps.forEach((step) => lines.push(`- ${step}`));
+  }
+  return lines.join("\n").trim();
+}
+
+function buildOfflineChangeImpact(change) {
+  const sev = change.severity || (change.is_breaking ? "breaking" : "non_breaking");
+  const endpointLabel = `${change.method ? `${change.method} ` : ""}${change.path || "/"}`;
+  if (sev === "breaking") {
+    return `Deterministic rule (${sev}): Consumers calling ${endpointLabel} at '${change.location}' may fail or reject payloads. Coordinate versioning or update clients before rollout.`;
+  }
+  if (sev === "potentially_breaking") {
+    return `Deterministic rule (${sev}): Depending on client strictness for ${endpointLabel}, this change (${change.description}) may require client validation updates.`;
+  }
+  if (sev === "documentation_only") {
+    return `Documentation only: Updates human-readable docs on ${endpointLabel} without changing wire contracts.`;
+  }
+  if (sev === "unknown") {
+    return `Unanalyzed construct: Inspect '${change.location}' manually because automated schema composition rules are partial.`;
+  }
+  return `Backwards-compatible change on ${endpointLabel}: Existing consumers can continue without modification.`;
+}
+
 /**
  * SpecDiffViewer renders an accessible, responsive diff comparison table
- * plus sleek AI Diff Review Cards (method pill + path, 1-line impact,
- * side-by-side before -> after strip) matching the Expo Go mobile card design.
+ * plus sleek AI Diff Review Cards and per-change consumer impact explanations.
  */
-export default function SpecDiffViewer({ changes = [] }) {
+export default function SpecDiffViewer({ changes = [], diffReport = null, onAskAiAboutChange }) {
   const [expandedRows, setExpandedRows] = useState({});
   const [aiLoading, setAiLoading] = useState(false);
   const [aiSummary, setAiSummary] = useState(null);
+  const [releaseNotesDraft, setReleaseNotesDraft] = useState("");
+  const [copiedNotes, setCopiedNotes] = useState(false);
   const [showCardsPreview, setShowCardsPreview] = useState(true);
+  const [impactByRow, setImpactByRow] = useState({});
+  const [explainingRowIdx, setExplainingRowIdx] = useState(null);
   const abortRef = useRef(null);
 
   useEffect(() => {
     abortRef.current?.abort();
     setAiLoading(false);
     setAiSummary(null);
+    setReleaseNotesDraft("");
     setShowCardsPreview(true);
+    setImpactByRow({});
+    setExplainingRowIdx(null);
   }, [changes]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -65,10 +100,43 @@ export default function SpecDiffViewer({ changes = [] }) {
     setAiLoading(false);
     if (res.ok && res.report) {
       setAiSummary(res.report);
+      setReleaseNotesDraft(buildDefaultReleaseNotes(res.report));
       setShowCardsPreview(true);
     } else if (!res.aborted) {
-      setAiSummary(buildOfflineDiffSummary(payload));
+      const offline = buildOfflineDiffSummary(payload);
+      setAiSummary(offline);
+      setReleaseNotesDraft(buildDefaultReleaseNotes(offline));
       setShowCardsPreview(true);
+    }
+  }
+
+  async function handleExplainChange(change, idx) {
+    setExplainingRowIdx(idx);
+    const res = await queryAiAssistant({
+      prompt: `Explain the consumer impact and migration steps for this deterministic API change: ${change.method || ""} ${change.path || ""} (${change.severity || (change.is_breaking ? "breaking" : "non_breaking")}) — ${change.description}. Keep the deterministic classification authoritative.`,
+      screen: "diff",
+      diff_summary: diffReport?.summary || { total_changes: changes.length },
+      diff_changes: [change],
+      diff_baseline_id: diffReport?.baselineId || null,
+      diff_target_id: diffReport?.targetId || null,
+    });
+    setExplainingRowIdx(null);
+    if (res.ok && res.data?.message) {
+      setImpactByRow((prev) => ({
+        ...prev,
+        [idx]: {
+          text: res.data.message,
+          provider: res.data.provider || "offline",
+        },
+      }));
+    } else {
+      setImpactByRow((prev) => ({
+        ...prev,
+        [idx]: {
+          text: buildOfflineChangeImpact(change),
+          provider: "offline",
+        },
+      }));
     }
   }
 
@@ -178,6 +246,33 @@ export default function SpecDiffViewer({ changes = [] }) {
                 ))}
               </ul>
             )}
+
+            <div className="mb-3 p-2 rounded border" style={{ background: "var(--sc-elevated)" }}>
+              <div className="d-flex justify-content-between align-items-center mb-1">
+                <label htmlFor="sc-release-notes-draft" className="fw-semibold text-secondary mb-0">
+                  Release Notes Draft (Editable)
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary py-0 px-2 d-inline-flex align-items-center gap-1"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(releaseNotesDraft);
+                    setCopiedNotes(true);
+                    setTimeout(() => setCopiedNotes(false), 1800);
+                  }}
+                >
+                  <Copy size={11} aria-hidden="true" />
+                  <span>{copiedNotes ? "Copied" : "Copy Notes"}</span>
+                </button>
+              </div>
+              <textarea
+                id="sc-release-notes-draft"
+                className="form-control form-control-sm font-monospace"
+                rows={4}
+                value={releaseNotesDraft}
+                onChange={(e) => setReleaseNotesDraft(e.target.value)}
+              />
+            </div>
 
             {aiSummary.cards?.length > 0 && (
               <div>
@@ -290,30 +385,27 @@ export default function SpecDiffViewer({ changes = [] }) {
           </thead>
           <tbody className="small">
             {changes.map((change, idx) => {
-              const breakingBadge = getBreakingBadge(change.is_breaking);
+              const severityBadge = getSeverityBadge(change.severity, change.is_breaking);
               const changeBadge = getChangeBadge(change.change_type);
               const methodClass = getMethodBadgeClass(change.method);
               const isExpanded = Boolean(expandedRows[idx]);
+              const impactNote = impactByRow[idx];
 
               return (
                 <React.Fragment key={`${change.location || "loc"}-${change.change_type}-${idx}`}>
                   <tr className={change.is_breaking ? "table-danger-subtle" : ""}>
                     <td>
                       <span
-                        className={`badge d-inline-flex align-items-center gap-1 py-1 px-2 ${
-                          change.is_breaking
-                            ? "bg-danger-subtle text-danger border border-danger-subtle"
-                            : "bg-success-subtle text-success border border-success-subtle"
-                        }`}
-                        aria-label={breakingBadge.ariaLabel}
-                        title={breakingBadge.ariaLabel}
+                        className={`badge d-inline-flex align-items-center gap-1 py-1 px-2 ${severityBadge.bgClass}`}
+                        aria-label={severityBadge.ariaLabel}
+                        title={severityBadge.ariaLabel}
                       >
                         {change.is_breaking ? (
                           <AlertTriangle size={11} aria-hidden="true" />
                         ) : (
                           <CheckCircle2 size={11} aria-hidden="true" />
                         )}
-                        <span>{change.is_breaking ? "BREAKING" : "NON-BREAKING"}</span>
+                        <span>{severityBadge.label}</span>
                       </span>
                     </td>
 
@@ -353,21 +445,55 @@ export default function SpecDiffViewer({ changes = [] }) {
                     </td>
 
                     <td className="text-end">
-                      {change.old_value !== null || change.new_value !== null ? (
+                      <div className="d-inline-flex align-items-center gap-1 justify-content-end">
                         <button
                           type="button"
-                          className="btn btn-sm btn-outline-secondary py-1 px-2"
-                          onClick={() => toggleRow(idx)}
-                          aria-expanded={isExpanded}
-                          title="Toggle before/after JSON snapshot"
+                          className="btn btn-sm btn-outline-primary py-1 px-2"
+                          onClick={() => handleExplainChange(change, idx)}
+                          disabled={explainingRowIdx === idx}
+                          title="Generate consumer impact explanation"
                         >
-                          {isExpanded ? "Hide" : "Diff"}
+                          <Sparkles size={11} aria-hidden="true" />
+                          <span className="ms-1">{explainingRowIdx === idx ? "..." : "Explain"}</span>
                         </button>
-                      ) : (
-                        <span className="text-muted">—</span>
-                      )}
+                        {(change.old_value !== null || change.new_value !== null) && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-secondary py-1 px-2"
+                            onClick={() => toggleRow(idx)}
+                            aria-expanded={isExpanded}
+                            title="Toggle before/after JSON snapshot"
+                          >
+                            {isExpanded ? "Hide" : "Diff"}
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
+
+                  {impactNote && (
+                    <tr style={{ background: "var(--sc-elevated)" }}>
+                      <td colSpan={5} className="px-3 py-2">
+                        <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 small">
+                          <div>
+                            <span className="badge bg-primary-subtle text-primary border border-primary-subtle me-2">
+                              Impact Explanation ({getProviderBadge(impactNote.provider).label})
+                            </span>
+                            <span className="text-secondary">{impactNote.text}</span>
+                          </div>
+                          {onAskAiAboutChange && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-link p-0 text-decoration-none"
+                              onClick={() => onAskAiAboutChange(change)}
+                            >
+                              Discuss in AI Assistant →
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
 
                   {isExpanded && (
                     <tr style={{ background: "var(--sc-elevated)" }}>
