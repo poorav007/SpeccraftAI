@@ -265,17 +265,6 @@ export default function Navbar({
 
         {/* Bottom Studio Controls */}
         <div className="sc-sidebar-footer">
-          {onOpenAiCopilot && (
-            <button
-              type="button"
-              className="btn btn-sm btn-outline-primary w-100 justify-content-start"
-              onClick={onOpenAiCopilot}
-            >
-              <Sparkles size={14} aria-hidden="true" />
-              <span>AI Assistant</span>
-            </button>
-          )}
-
           <div className="d-flex flex-column gap-2">
             <div className="d-flex align-items-center justify-content-between gap-2">
               {renderStatusBadge(false)}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Sparkles } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import AiCopilotDrawer from "./components/common/AiCopilotDrawer.jsx";
 import Navbar from "./components/common/Navbar.jsx";
@@ -255,7 +255,7 @@ export default function App() {
         Skip to main content
       </a>
 
-      <Toaster position="bottom-right" theme={theme} richColors />
+      <Toaster position="bottom-right" theme={theme} richColors offset={{ bottom: 80, right: 24 }} />
 
       {/* Left Studio Sidebar */}
       <Navbar
@@ -282,6 +282,47 @@ export default function App() {
         spec={state.specs?.["parsed-preview"] || null}
         onNavigate={(screenId) => setActiveScreen(screenId)}
       />
+
+      {/* Floating Bottom-Right AI Assistant Island */}
+      <div
+        className="sc-ai-island-wrapper"
+        data-hidden={aiCopilotOpen ? "true" : "false"}
+      >
+        <button
+          type="button"
+          className="sc-ai-island-btn"
+          onClick={() => handleToggleAiCopilot(true)}
+          aria-label="Open AI Assistant"
+          aria-expanded={aiCopilotOpen}
+          title="Open AI Assistant"
+        >
+          <span className="sc-ai-island-icon" aria-hidden="true">
+            <Sparkles size={15} strokeWidth={2.1} />
+          </span>
+          <span className="sc-ai-island-label">AI Assistant</span>
+        </button>
+      </div>
+
+      {/* Floating Bottom-Right AI Assistant Island */}
+      <div
+        className="sc-ai-island-wrap"
+        data-hidden={aiCopilotOpen ? "true" : "false"}
+        aria-hidden={aiCopilotOpen}
+      >
+        <button
+          type="button"
+          className="sc-ai-island-btn"
+          onClick={() => handleToggleAiCopilot(true)}
+          aria-label="Open AI Assistant"
+          title="Open AI Assistant"
+          tabIndex={aiCopilotOpen ? -1 : 0}
+        >
+          <span className="sc-ai-island-icon" aria-hidden="true">
+            <Sparkles size={15} strokeWidth={2.1} />
+          </span>
+          <span className="sc-ai-island-label">AI Assistant</span>
+        </button>
+      </div>
 
       {/* Main Studio Workspace */}
       <main id="main-content" tabIndex={-1} className="sc-main-content">

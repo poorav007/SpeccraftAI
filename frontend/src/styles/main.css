@@ -1695,3 +1695,255 @@ details > summary {
     transition: none;
   }
 }
+
+/* ============================================================
+   FLOATING BOTTOM-RIGHT AI ASSISTANT ISLAND (ALWAYS-ON AURORA HALO)
+   ============================================================ */
+
+.sc-ai-island-wrapper {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1030;
+  border-radius: 999px;
+  padding: 2px;
+  isolation: isolate;
+  background: conic-gradient(
+    from var(--angle),
+    #3b82f6 0deg,
+    #60a5fa 65deg,
+    #34d399 135deg,
+    #818cf8 215deg,
+    #a855f7 290deg,
+    #3b82f6 360deg
+  );
+  animation: border-beam-spin 4s linear infinite;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  transition: opacity 200ms var(--ease-out), transform 220ms var(--ease-drawer), visibility 200ms;
+}
+
+.sc-ai-island-wrapper::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  background: inherit;
+  filter: blur(14px);
+  opacity: 0.65;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity 200ms var(--ease-out), filter 200ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sc-ai-island-wrapper:hover {
+    transform: translateY(-2px);
+  }
+  .sc-ai-island-wrapper:hover::before {
+    opacity: 0.9;
+    filter: blur(18px);
+  }
+}
+
+.sc-ai-island-wrapper[data-hidden="true"] {
+  opacity: 0;
+  transform: translateY(12px) scale(0.95);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.sc-ai-island-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px 9px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--sc-surface);
+  color: var(--sc-text-primary);
+  font-family: var(--sc-font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+}
+
+.sc-ai-island-btn:hover {
+  background: var(--sc-elevated);
+}
+
+.sc-ai-island-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: linear-gradient(
+    135deg,
+    rgba(59, 130, 246, 0.22),
+    rgba(168, 85, 247, 0.22),
+    rgba(52, 211, 153, 0.18)
+  );
+  color: var(--sc-accent-text-ui);
+}
+
+[data-theme="light"] .sc-ai-island-wrapper {
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+[data-theme="light"] .sc-ai-island-wrapper::before {
+  opacity: 0.45;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-theme="light"] .sc-ai-island-wrapper:hover::before {
+    opacity: 0.68;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .sc-ai-island-wrapper {
+    right: 16px;
+    bottom: 76px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-ai-island-wrapper {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* ============================================================
+   FLOATING BOTTOM-RIGHT AI ASSISTANT ISLAND (Aurora Halo)
+   ============================================================ */
+
+@keyframes sc-aurora-pulse {
+  0%,
+  100% {
+    opacity: 0.58;
+    transform: scale(0.985);
+  }
+  50% {
+    opacity: 0.86;
+    transform: scale(1.03);
+  }
+}
+
+.sc-ai-island-wrap {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 1030;
+  border-radius: var(--sc-radius-pill);
+  padding: 1.5px;
+  isolation: isolate;
+  background: conic-gradient(
+    from var(--angle),
+    #3b82f6 0deg,
+    #60a5fa 65deg,
+    #34d399 135deg,
+    #818cf8 210deg,
+    #a855f7 290deg,
+    #3b82f6 360deg
+  );
+  animation: border-beam-spin 4.5s linear infinite;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out), visibility 220ms;
+}
+
+.sc-ai-island-wrap::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  background: inherit;
+  filter: blur(14px);
+  opacity: 0.68;
+  z-index: -1;
+  pointer-events: none;
+  animation: sc-aurora-pulse 3.6s ease-in-out infinite;
+  transition: opacity 200ms var(--ease-out), filter 200ms var(--ease-out);
+}
+
+.sc-ai-island-wrap:hover {
+  transform: translateY(-2px);
+}
+
+.sc-ai-island-wrap:hover::before {
+  opacity: 0.92;
+  filter: blur(16px);
+}
+
+.sc-ai-island-wrap[data-hidden="true"] {
+  opacity: 0;
+  transform: translateY(12px) scale(0.96);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.sc-ai-island-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 18px 9px 12px;
+  border: 0;
+  border-radius: var(--sc-radius-pill);
+  background: var(--sc-surface);
+  color: var(--sc-text-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.sc-ai-island-btn:hover {
+  background: var(--sc-elevated);
+}
+
+.sc-ai-island-btn:active {
+  transform: scale(0.98);
+}
+
+.sc-ai-island-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--sc-radius-pill);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.24), rgba(168, 85, 247, 0.24));
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  color: var(--sc-accent-text-ui);
+}
+
+[data-theme="light"] .sc-ai-island-wrap {
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+[data-theme="light"] .sc-ai-island-wrap::before {
+  opacity: 0.48;
+}
+
+@media (max-width: 767.98px) {
+  .sc-ai-island-wrap {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-ai-island-wrap,
+  .sc-ai-island-wrap::before {
+    animation: none;
+  }
+  .sc-ai-island-wrap {
+    transition: none;
+  }
+}
