@@ -13,6 +13,15 @@ import { getEndpointKey } from "./utils/aiHelpers.js";
 import { applySelectedAiPatchEdits } from "./utils/aiPatch.js";
 import { loadState, createDefaultState, saveState, getStorageWarning } from "./utils/localStorage.js";
 import { appendVersionSnapshot, createVersionSnapshot } from "./utils/projectHistory.js";
+import {
+  createWorkspace,
+  deleteWorkspace,
+  duplicateWorkspace,
+  listWorkspaces,
+  renameWorkspace,
+  switchWorkspace,
+  syncActiveWorkspaceState,
+} from "./utils/workspaces.js";
 import { applyImport, applyDraft, emptyMetadata } from "./utils/projectState.js";
 import { updateEndpointMetadata } from "./utils/routeHelpers.js";
 
@@ -115,11 +124,16 @@ export default function App() {
   currentState.current = state;
   const [retryHealth, setRetryHealth] = useState(0);
   const [storageError, setStorageError] = useState(getStorageWarning);
+  const [workspaces, setWorkspaces] = useState(() => listWorkspaces());
 
   function commit(next) {
     currentState.current = next;
     setState(next);
     const result = saveState(next);
+    if (result.ok) {
+      syncActiveWorkspaceState(next);
+      setWorkspaces(listWorkspaces());
+    }
     setStorageError(
       result.ok
         ? null
@@ -363,6 +377,61 @@ export default function App() {
     setActiveScreen("import");
   }
 
+  function handleCreateWorkspace(title) {
+    const res = createWorkspace(title);
+    if (!res.ok) return toast.warning(res.error);
+    currentState.current = res.state;
+    setState(res.state);
+    setWorkspaces(listWorkspaces());
+    setWorkspaceEpoch((v) => v + 1);
+    setLastPatchUndo(null);
+    setActiveScreen("import");
+    toast.success(`Created device-local workspace '${res.state.project.workspaceTitle}'.`);
+  }
+
+  function handleSwitchWorkspace(workspaceId) {
+    const res = switchWorkspace(workspaceId);
+    if (!res.ok) return toast.warning(res.error);
+    currentState.current = res.state;
+    setState(res.state);
+    setWorkspaces(listWorkspaces());
+    setWorkspaceEpoch((v) => v + 1);
+    setLastPatchUndo(null);
+    toast.info(`Switched to workspace '${res.state.project.workspaceTitle || res.state.project.name}'.`);
+  }
+
+  function handleRenameWorkspace(workspaceId, newTitle) {
+    const res = renameWorkspace(workspaceId, newTitle);
+    if (!res.ok) return toast.warning(res.error);
+    if (res.activeState) {
+      currentState.current = res.activeState;
+      setState(res.activeState);
+    }
+    setWorkspaces(listWorkspaces());
+  }
+
+  function handleDuplicateWorkspace(workspaceId) {
+    const res = duplicateWorkspace(workspaceId);
+    if (!res.ok) return toast.warning(res.error);
+    currentState.current = res.state;
+    setState(res.state);
+    setWorkspaces(listWorkspaces());
+    setWorkspaceEpoch((v) => v + 1);
+    setLastPatchUndo(null);
+    toast.success(`Duplicated workspace as '${res.state.project.workspaceTitle}'.`);
+  }
+
+  function handleDeleteWorkspace(workspaceId) {
+    const res = deleteWorkspace(workspaceId);
+    if (!res.ok) return toast.warning(res.error);
+    currentState.current = res.activeState;
+    setState(res.activeState);
+    setWorkspaces(listWorkspaces());
+    setWorkspaceEpoch((v) => v + 1);
+    setLastPatchUndo(null);
+    toast.info("Deleted workspace; remaining workspaces preserved.");
+  }
+
   function handleApplyAiPatch(patch, selectedEditIds) {
     const prev = currentState.current;
     const activeSpec = prev.specs?.["parsed-preview"] || null;
@@ -602,6 +671,12 @@ export default function App() {
         endpointCount={(state.endpoints || []).length}
         hasSpec={Boolean(state.specs?.["parsed-preview"])}
         project={state.project}
+        workspaces={workspaces}
+        onCreateWorkspace={handleCreateWorkspace}
+        onSwitchWorkspace={handleSwitchWorkspace}
+        onRenameWorkspace={handleRenameWorkspace}
+        onDuplicateWorkspace={handleDuplicateWorkspace}
+        onDeleteWorkspace={handleDeleteWorkspace}
         backendStatus={{ ...backendStatus, online: effectiveBackendOnline }}
         onToggleLocalMode={handleToggleManualLocalMode}
         onReset={handleReset}

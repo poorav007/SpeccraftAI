@@ -1,16 +1,20 @@
 import React, { useEffect, useState } from "react";
 import {
   Compass,
+  Copy,
   Download,
   FileCode2,
   FolderGit2,
+  FolderPlus,
   GitCompareArrows,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Pencil,
   RotateCcw,
   Sparkles,
   Sun,
+  Trash2,
   Zap,
 } from "lucide-react";
 import { checkBackendHealth } from "../../services/apiClient.js";
@@ -28,6 +32,12 @@ export default function Navbar({
   endpointCount = 0,
   hasSpec = false,
   project = null,
+  workspaces = [],
+  onCreateWorkspace,
+  onSwitchWorkspace,
+  onRenameWorkspace,
+  onDuplicateWorkspace,
+  onDeleteWorkspace,
   backendStatus: externalBackendStatus,
   onToggleLocalMode,
   onReset,
@@ -44,6 +54,8 @@ export default function Navbar({
     hasConnectedOnce: false,
     manualLocalMode: false,
   });
+  const [showWorkspaceManager, setShowWorkspaceManager] = useState(false);
+  const [newWorkspaceTitle, setNewWorkspaceTitle] = useState("");
 
   useEffect(() => {
     if (externalBackendStatus !== undefined) return undefined;
@@ -267,17 +279,30 @@ export default function Navbar({
           )}
         </div>
 
-        {/* Active Project / Repository Context */}
+        {/* Active Project / Workspace Context */}
         <div className="sc-sidebar-project-card" aria-label="Active workspace project">
           <div className="d-flex align-items-center justify-content-between gap-1 mb-1">
             <span className="text-uppercase fw-semibold text-muted" style={{ fontSize: "10px", letterSpacing: "0.06em" }}>
-              Project
+              Workspace
             </span>
-            {project?.ref && (
-              <span className="badge bg-secondary border font-monospace" style={{ fontSize: "10px" }}>
-                {project.ref}
-              </span>
-            )}
+            <div className="d-flex align-items-center gap-1">
+              {project?.ref && (
+                <span className="badge bg-secondary border font-monospace" style={{ fontSize: "10px" }}>
+                  {project.ref}
+                </span>
+              )}
+              {onSwitchWorkspace && (
+                <button
+                  type="button"
+                  className="btn btn-link btn-sm p-0 text-decoration-none"
+                  style={{ fontSize: "10.5px" }}
+                  aria-expanded={showWorkspaceManager}
+                  onClick={() => setShowWorkspaceManager((v) => !v)}
+                >
+                  {showWorkspaceManager ? "Close" : `Switch (${workspaces.length || 1})`}
+                </button>
+              )}
+            </div>
           </div>
           {projectLabel ? (
             <div className="fw-semibold text-truncate font-monospace" title={project.origin} style={{ fontSize: "11.5px" }}>
@@ -285,7 +310,102 @@ export default function Navbar({
             </div>
           ) : (
             <div className="text-muted" style={{ fontSize: "11.5px" }}>
-              No active project loaded
+              {project?.workspaceTitle || "Default Workspace"}
+            </div>
+          )}
+
+          {showWorkspaceManager && onSwitchWorkspace && (
+            <div className="mt-2 pt-2 border-top d-flex flex-column gap-2" style={{ fontSize: "11px" }}>
+              <div className="text-muted" style={{ fontSize: "10px" }}>
+                Device-local workspaces (not account-synced)
+              </div>
+              <form
+                className="d-flex gap-1"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onCreateWorkspace?.(newWorkspaceTitle || "New Workspace");
+                  setNewWorkspaceTitle("");
+                  setShowWorkspaceManager(false);
+                }}
+              >
+                <input
+                  type="text"
+                  className="form-control form-control-sm"
+                  placeholder="New workspace..."
+                  aria-label="New workspace name"
+                  value={newWorkspaceTitle}
+                  onChange={(e) => setNewWorkspaceTitle(e.target.value)}
+                />
+                <button type="submit" className="btn btn-sm btn-primary px-2" title="Create workspace" aria-label="Create workspace">
+                  <FolderPlus size={12} aria-hidden="true" />
+                </button>
+              </form>
+
+              <div className="d-flex flex-column gap-1" style={{ maxHeight: "150px", overflowY: "auto" }}>
+                {workspaces.map((ws) => (
+                  <div
+                    key={ws.id}
+                    className={`p-1 rounded border d-flex align-items-center justify-content-between gap-1 ${
+                      ws.isActive ? "border-primary" : ""
+                    }`}
+                    style={{ background: "var(--sc-surface)" }}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-link btn-sm p-0 text-start text-truncate text-decoration-none flex-grow-1"
+                      style={{ fontSize: "11px" }}
+                      onClick={() => {
+                        onSwitchWorkspace(ws.id);
+                        setShowWorkspaceManager(false);
+                      }}
+                    >
+                      {ws.isActive ? "● " : ""}{ws.title} ({ws.endpointCount})
+                    </button>
+                    <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                      {onRenameWorkspace && (
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0 text-secondary"
+                          title="Rename workspace"
+                          aria-label={`Rename ${ws.title}`}
+                          onClick={() => {
+                            const nextName = window.prompt("Rename workspace:", ws.title);
+                            if (nextName && nextName.trim()) onRenameWorkspace(ws.id, nextName.trim());
+                          }}
+                        >
+                          <Pencil size={10} />
+                        </button>
+                      )}
+                      {onDuplicateWorkspace && (
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0 text-secondary"
+                          title="Duplicate workspace"
+                          aria-label={`Duplicate ${ws.title}`}
+                          onClick={() => onDuplicateWorkspace(ws.id)}
+                        >
+                          <Copy size={10} />
+                        </button>
+                      )}
+                      {onDeleteWorkspace && workspaces.length > 1 && (
+                        <button
+                          type="button"
+                          className="btn btn-link btn-sm p-0 text-danger"
+                          title="Delete workspace"
+                          aria-label={`Delete ${ws.title}`}
+                          onClick={() => {
+                            if (window.confirm(`Delete workspace '${ws.title}' and its local drafts?`)) {
+                              onDeleteWorkspace(ws.id);
+                            }
+                          }}
+                        >
+                          <Trash2 size={10} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

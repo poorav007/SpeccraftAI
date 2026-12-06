@@ -237,6 +237,10 @@ export default function ExportCenterPage({
           </h1>
           <p className="sc-page-subtitle">
             Download deterministic OpenAPI 3.0 artifacts, Postman collections, client SDKs, mock servers, and white-label handoff docs.
+            {" "}
+            <span className="text-muted">
+              (Device-local exports only; cross-device hosted sharing requires server persistence &amp; auth.)
+            </span>
           </p>
         </div>
 

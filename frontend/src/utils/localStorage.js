@@ -37,7 +37,7 @@ export function createDefaultState() {
 }
 
 /** Merge persisted partial objects safely into the default state shape. */
-function normalizeState(parsed) {
+export function normalizeState(parsed) {
   const base = createDefaultState();
   if (!isPlainObject(parsed)) {
     return base;

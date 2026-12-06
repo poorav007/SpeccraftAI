@@ -168,12 +168,20 @@ class SourceFileReader:
         if isinstance(zip_source, (str, Path)):
             zf_stream = open(zip_source, "rb")
         elif isinstance(zip_source, bytes):
+            if len(zip_source) > max_archive_size:
+                raise ArchiveSecurityError(
+                    f"Archive rejected (SC-E002): Compressed archive size ({len(zip_source)} bytes) exceeds limit ({max_archive_size} bytes)."
+                )
             zf_stream = io.BytesIO(zip_source)
         else:
             zf_stream = zip_source
 
         try:
-            with zipfile.ZipFile(zf_stream, "r") as zf:
+            try:
+                zf = zipfile.ZipFile(zf_stream, "r")
+            except zipfile.BadZipFile as err:
+                raise ArchiveSecurityError(f"Archive rejected (SC-E002): Invalid or corrupted ZIP archive ({err}).")
+            with zf:
                 infolist = zf.infolist()
 
                 if len(infolist) > max_file_count:

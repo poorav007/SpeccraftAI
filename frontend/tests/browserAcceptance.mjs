@@ -310,6 +310,16 @@ try {
   assert.equal((await state()).endpoints[0].path, "/only-b");
   pass("file/ZIP imports, cancel/accept replacement and project/AI context isolation");
 
+  await click("Switch (1)");
+  await edit("[aria-label=\"New workspace name\"]", "Workspace Two");
+  await evaluate("document.querySelector('[aria-label=\"Create workspace\"]').click()");
+  await until("JSON.parse(localStorage.getItem('speccraft_workspaces_v1')).items.length === 2");
+  assert.equal((await state()).endpoints.length, 0);
+  await click("Switch (2)");
+  await evaluate("[...document.querySelectorAll('.sc-sidebar-project-card button')].find(b=>b.innerText.includes('(1)'))?.click()");
+  await until("(JSON.parse(localStorage.getItem('speccraft')).endpoints || []).length === 1");
+  pass("multiple device-local workspaces isolate endpoints and switch cleanly");
+
   await click("Switch to Local Mode");
   await click("Direct Code Editor");
   await click("Run AST Extraction");

@@ -152,3 +152,33 @@ has not started.
 - **4.5 Read-Only GitHub PR Review (`POST /api/github/pr-compare`, `apiClient.js`, `SpecificationDiffPage.jsx`)**:
   Added read-only PR / base-vs-head comparison returning commit SHAs, diff
   reports, and copyable Markdown review comments without posting externally.
+
+
+## Phase 5 Production handoff — PARTIAL / BLOCKED (2026-12-07)
+
+Phase 5 implementation completed all capabilities supported by the approved
+architecture (**5.2 Multiple device-local workspaces** and **5.5 Security &
+performance hardening/tests**). Tasks **5.1**, **5.3**, and **5.4** remain
+explicitly **BLOCKED** pending server-side authentication, database/object
+storage, and cross-device hosting infrastructure.
+
+### Implemented in Phase 5
+
+- **5.2 Multiple Device-Local Workspaces (`workspaces.js`, `localStorage.js`, `Navbar.jsx`, `App.jsx`)**:
+  Added `speccraft_workspaces_v1` with automatic single-project migration,
+  Create / Switch / Rename / Duplicate / Confirm-Delete isolation, per-workspace
+  AI Assistant context, and explicit device-local storage disclosure.
+- **5.5 Security & Performance Hardening (`reader.py`, `test_security_and_perf.py`, `ExportCenterPage.jsx`)**:
+  Hardened raw ZIP size and `BadZipFile` handling in `read_zip_archive`, verified
+  Zip-Slip traversal, GitHub URL SSRF validation, XSS escaping in
+  `to_handoff_html`, and multi-route AST extraction speed.
+
+### Blocked Production Items (Architecture Decisions Required)
+
+- **5.1 Private repository authorization**: Blocked on GitHub OAuth / App
+  credentials and server-side encrypted session/token storage.
+- **5.3 Shareable documentation hosting**: Blocked on server-side persistent
+  storage/CDN and private access enforcement (local downloadable artifacts remain
+  explicitly labeled).
+- **5.4 Team collaboration**: Blocked on user accounts, persistent database, and
+  backend RBAC enforcement.
