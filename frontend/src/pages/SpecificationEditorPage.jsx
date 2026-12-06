@@ -315,6 +315,7 @@ export default function SpecificationEditorPage({
       {viewMode === "swagger" && (
         <SwaggerPreview
           spec={specObject}
+          allowDownload={!invalid}
           onGenerateSpec={() => triggerGenerate()}
           height="800px"
           theme={theme}
@@ -391,6 +392,7 @@ export default function SpecificationEditorPage({
           <div className="col-12 col-xl-7">
             <SwaggerPreview
               spec={specObject}
+              allowDownload={!invalid}
               onGenerateSpec={() => triggerGenerate()}
               height="700px"
               theme={theme}

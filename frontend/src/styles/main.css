@@ -1249,7 +1249,7 @@ thead.table-light > tr > th,
   gap: 16px;
 }
 
-@media (max-width: 767.98px) {
+@media (max-width: 991.98px) {
   .sc-export-grid {
     grid-template-columns: 1fr;
   }
@@ -1934,7 +1934,8 @@ details > summary {
 
 @media (max-width: 767.98px) {
   .sc-ai-island-wrap {
-    display: none;
+    right: 16px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
   }
 }
 

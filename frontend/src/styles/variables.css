@@ -118,7 +118,7 @@
 
   --sc-accent: #2563EB;
   --sc-accent-hover: #1D4ED8;
-  --sc-accent-text-ui: #2563EB;
+  --sc-accent-text-ui: #1D4ED8;
   --sc-accent-subtle: rgba(37, 99, 235, 0.08);
   --sc-accent-text: #FFFFFF;
 
@@ -130,13 +130,13 @@
   --sc-post-bg: rgba(59, 130, 246, 0.12);
   --sc-post-border: rgba(29, 78, 216, 0.28);
 
-  --sc-put: #B45309;
+  --sc-put: #92400E;
   --sc-put-bg: rgba(245, 158, 11, 0.12);
-  --sc-put-border: rgba(180, 83, 9, 0.28);
+  --sc-put-border: rgba(146, 64, 14, 0.28);
 
-  --sc-patch: #B45309;
+  --sc-patch: #92400E;
   --sc-patch-bg: rgba(245, 158, 11, 0.12);
-  --sc-patch-border: rgba(180, 83, 9, 0.28);
+  --sc-patch-border: rgba(146, 64, 14, 0.28);
 
   --sc-delete: #BE123C;
   --sc-delete-bg: rgba(244, 63, 94, 0.12);
@@ -148,7 +148,7 @@
 
   --sc-safe: #047857;
   --sc-safe-bg: rgba(16, 185, 129, 0.10);
-  --sc-warning: #B45309;
+  --sc-warning: #92400E;
   --sc-warning-bg: rgba(245, 158, 11, 0.12);
   --sc-breaking: #BE123C;
   --sc-breaking-bg: rgba(244, 63, 94, 0.10);

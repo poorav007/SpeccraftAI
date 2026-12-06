@@ -53,6 +53,10 @@ export default function AiCopilotDrawer({
   const isExpanded = width >= EXPANDED_WIDTH - 20;
 
   useEffect(() => {
+    if (isOpen) inputRef.current?.focus();
+  }, [isOpen]);
+
+  useEffect(() => {
     function onPointerMove(e) {
       if (!isResizingRef.current) return;
       const nextWidth = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, window.innerWidth - e.clientX));
@@ -114,6 +118,9 @@ export default function AiCopilotDrawer({
       inert={!isOpen ? "" : undefined}
       aria-hidden={!isOpen}
       aria-labelledby="ai-copilot-title"
+      onKeyDown={(event) => {
+        if (event.key === "Escape") { event.preventDefault(); onClose?.(); }
+      }}
     >
       {/* Left-edge Resize Handle (clamped >= 300px so sidebar never shrinks too small) */}
       <div
@@ -121,6 +128,16 @@ export default function AiCopilotDrawer({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize AI Assistant panel"
+        tabIndex={0}
+        aria-valuemin={MIN_WIDTH}
+        aria-valuemax={MAX_WIDTH}
+        aria-valuenow={width}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+            event.preventDefault();
+            onWidthChange?.(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width + (event.key === "ArrowLeft" ? 20 : -20))));
+          }
+        }}
         onPointerDown={(e) => {
           e.preventDefault();
           isResizingRef.current = true;

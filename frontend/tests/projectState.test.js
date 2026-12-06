@@ -57,6 +57,18 @@ describe("project reliability", () => {
     expect(getStorageWarning()).toContain("left intact");
     expect(localStorage.getItem(STORAGE_KEY)).toBe("{bad");
   });
+
+  it("retains a comparison and revision on unchanged revalidation but invalidates them on edits", () => {
+    const draft = { text: JSON.stringify(spec), format: "json", status: "valid" };
+    let state = applyDraft(createDefaultState(), draft, spec);
+    state.diff = { report: { changes: [] } };
+    const unchanged = applyDraft(state, { ...draft, report: { is_valid: true } }, structuredClone(spec));
+    expect(unchanged.diff).toEqual(state.diff);
+    expect(unchanged.project.specRevision).toBe(state.project.specRevision);
+    const edited = applyDraft(unchanged, { ...draft, text: "{broken", status: "pending" });
+    expect(edited.diff).toBeNull();
+    expect(edited.specs["parsed-preview"]).toEqual(spec);
+  });
 });
 
 describe("deliberate source synchronization", () => {

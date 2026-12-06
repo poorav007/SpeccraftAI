@@ -30,9 +30,11 @@ export function applyImport(state, incoming, revision) {
 }
 
 export function applyDraft(state, draft, document) {
+  const documentChanged = Boolean(document) && JSON.stringify(document) !== JSON.stringify(state.specs?.["parsed-preview"]);
+  const draftChanged = draft.text !== state.draft?.text || draft.format !== state.draft?.format;
   return {
-    ...state, draft, diff: null,
-    project: { ...state.project, specRevision: document ? (state.project.specRevision || 0) + 1 : state.project.specRevision },
+    ...state, draft, diff: documentChanged || draftChanged ? null : state.diff,
+    project: { ...state.project, specRevision: documentChanged ? (state.project.specRevision || 0) + 1 : state.project.specRevision },
     specs: document ? { ...state.specs, "parsed-preview": document } : state.specs,
   };
 }

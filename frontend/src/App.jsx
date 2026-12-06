@@ -42,6 +42,7 @@ export default function App() {
   const [activeScreen, setActiveScreen] = useState("import");
   const [aiCopilotOpen, setAiCopilotOpen] = useState(readInitialAiSidebarOpen);
   const [aiSidebarWidth, setAiSidebarWidth] = useState(360);
+  const aiLauncherRef = useRef(null);
   const [theme, setTheme] = useState(readInitialTheme);
   const parseMetadata = state.parseMetadata || emptyMetadata();
   const currentState = useRef(state);
@@ -221,6 +222,7 @@ export default function App() {
   }
 
   function handleToggleAiCopilot(forceNext) {
+    if (forceNext === false) requestAnimationFrame(() => aiLauncherRef.current?.focus());
     setAiCopilotOpen((prev) => {
       const next = typeof forceNext === "boolean" ? forceNext : !prev;
       try {
@@ -280,6 +282,7 @@ export default function App() {
         <button
           type="button"
           className="sc-ai-island-btn"
+          ref={aiLauncherRef}
           onClick={() => handleToggleAiCopilot(true)}
           aria-label="Open AI Assistant"
           title="Open AI Assistant"

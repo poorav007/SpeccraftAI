@@ -93,6 +93,7 @@ export default function SwaggerPreview({
   theme = "dark",
   defaultRenderer = "scalar",
   showSidebar = false,
+  allowDownload = true,
 }) {
   const [renderer, setRenderer] = useState(defaultRenderer); // 'scalar' | 'swagger'
 
@@ -181,6 +182,7 @@ export default function SwaggerPreview({
                   hideDarkModeToggle: true,
                   showSidebar,
                   hideClientButton: true,
+                  documentDownloadType: allowDownload ? "both" : "none",
                   layout: "modern",
                 }}
               />
