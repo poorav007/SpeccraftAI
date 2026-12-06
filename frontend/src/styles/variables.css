@@ -1,4 +1,4 @@
-/* SpecCraft AI — Studio Design Tokens (Scalar + Elva Aesthetic) */
+/* SpecCraft AI — Studio Design Tokens (Dark-Default Pink/Violet Palette) */
 
 :root {
   /* === Browser Chrome Color Scheme === */
@@ -13,160 +13,170 @@
   --sc-font-ui: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --sc-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* === Dark Studio Theme (Default) === */
-  --sc-canvas: #0B0D10;
-  --sc-surface: #12151A;
-  --sc-elevated: #191D24;
-  --sc-input: #14181F;
+  /* === Dark Studio Theme (Default — Section 1.2) === */
+  --sc-canvas: #0B0B13;
+  --sc-surface: #12121E;
+  --sc-elevated: #1B1A2B;
+  --sc-input: #151424;
 
-  --sc-border: rgba(255, 255, 255, 0.08);
-  --sc-border-hover: rgba(255, 255, 255, 0.16);
-  --sc-border-focus: rgba(59, 130, 246, 0.65);
+  --sc-border: #343247;
+  --sc-border-hover: #4B4866;
+  --sc-border-focus: rgba(167, 139, 250, 0.75);
 
   /* WCAG AA >= 4.5:1 verified text tokens on dark surfaces */
-  --sc-text-primary: #F3F4F6;
-  --sc-text-secondary: #A6B0BE;
-  --sc-text-muted: #8E97A4;
-  --sc-text-code: #E5E7EB;
+  --sc-text-primary: #F7F5FF;
+  --sc-text-secondary: #B7B3CD;
+  --sc-text-muted: #9D98B8;
+  --sc-text-code: #EDE9FE;
 
-  --sc-accent: #3B82F6;
-  --sc-accent-hover: #2563EB;
-  --sc-accent-text-ui: #60A5FA;
-  --sc-accent-subtle: rgba(59, 130, 246, 0.12);
+  /* Pink-to-Violet Brand & Primary Action Accents */
+  --sc-pink: #FF75C8;
+  --sc-violet: #A78BFA;
+  --sc-brand-gradient: linear-gradient(135deg, #FF75C8 0%, #A78BFA 55%, #7C3AED 100%);
+
+  --sc-accent: #7C3AED;
+  --sc-accent-hover: #6D28D9;
+  --sc-accent-text-ui: #A78BFA;
+  --sc-accent-subtle: rgba(167, 139, 250, 0.14);
   --sc-accent-text: #FFFFFF;
 
-  /* HTTP Method & Severity Pill Colors (Scalar style) */
-  --sc-get: #34D399;
-  --sc-get-bg: rgba(16, 185, 129, 0.12);
-  --sc-get-border: rgba(16, 185, 129, 0.32);
+  /* HTTP Method & Severity Pill Colors */
+  --sc-get: #4ADEA0;
+  --sc-get-bg: rgba(74, 222, 160, 0.12);
+  --sc-get-border: rgba(74, 222, 160, 0.34);
 
-  --sc-post: #60A5FA;
-  --sc-post-bg: rgba(59, 130, 246, 0.12);
-  --sc-post-border: rgba(59, 130, 246, 0.32);
+  --sc-post: #A78BFA;
+  --sc-post-bg: rgba(167, 139, 250, 0.14);
+  --sc-post-border: rgba(167, 139, 250, 0.36);
 
   --sc-put: #FBBF24;
-  --sc-put-bg: rgba(245, 158, 11, 0.12);
-  --sc-put-border: rgba(245, 158, 11, 0.32);
+  --sc-put-bg: rgba(251, 191, 36, 0.12);
+  --sc-put-border: rgba(251, 191, 36, 0.34);
 
-  --sc-patch: #FBBF24;
-  --sc-patch-bg: rgba(245, 158, 11, 0.12);
-  --sc-patch-border: rgba(245, 158, 11, 0.32);
+  --sc-patch: #FF75C8;
+  --sc-patch-bg: rgba(255, 117, 200, 0.12);
+  --sc-patch-border: rgba(255, 117, 200, 0.34);
 
-  --sc-delete: #FB7185;
-  --sc-delete-bg: rgba(244, 63, 94, 0.12);
-  --sc-delete-border: rgba(244, 63, 94, 0.32);
+  --sc-delete: #FF818C;
+  --sc-delete-bg: rgba(255, 129, 140, 0.12);
+  --sc-delete-border: rgba(255, 129, 140, 0.34);
 
-  --sc-method-other: #9CA3AF;
-  --sc-method-other-bg: rgba(156, 163, 175, 0.12);
-  --sc-method-other-border: rgba(156, 163, 175, 0.28);
+  --sc-method-other: #B7B3CD;
+  --sc-method-other-bg: rgba(183, 179, 205, 0.12);
+  --sc-method-other-border: rgba(183, 179, 205, 0.28);
 
   /* Semantic Status Colors */
-  --sc-safe: #34D399;
-  --sc-safe-bg: rgba(16, 185, 129, 0.12);
+  --sc-safe: #4ADEA0;
+  --sc-safe-bg: rgba(74, 222, 160, 0.12);
   --sc-warning: #FBBF24;
-  --sc-warning-bg: rgba(245, 158, 11, 0.12);
-  --sc-breaking: #FB7185;
-  --sc-breaking-bg: rgba(244, 63, 94, 0.12);
-  --sc-info: #818CF8;
-  --sc-info-bg: rgba(99, 102, 241, 0.12);
-  --sc-success: #34D399;
-  --sc-success-bg: rgba(16, 185, 129, 0.12);
+  --sc-warning-bg: rgba(251, 191, 36, 0.12);
+  --sc-breaking: #FF818C;
+  --sc-breaking-bg: rgba(255, 129, 140, 0.12);
+  --sc-info: #A78BFA;
+  --sc-info-bg: rgba(167, 139, 250, 0.12);
+  --sc-success: #4ADEA0;
+  --sc-success-bg: rgba(74, 222, 160, 0.12);
 
   /* Drawer & Panel */
-  --sc-drawer-bg: rgba(18, 21, 26, 0.96);
-  --sc-drawer-header-bg: rgba(25, 29, 36, 0.85);
-  --sc-backdrop: rgba(0, 0, 0, 0.62);
+  --sc-drawer-bg: rgba(18, 18, 30, 0.97);
+  --sc-drawer-header-bg: rgba(27, 26, 43, 0.9);
+  --sc-backdrop: rgba(6, 5, 12, 0.68);
 
   /* Sidebar */
-  --sc-sidebar-width: 240px;
-  --sc-sidebar-bg: #0E1116;
+  --sc-sidebar-width: 244px;
+  --sc-sidebar-collapsed-width: 68px;
+  --sc-sidebar-bg: #12121E;
 
   /* Scrollbars */
-  --sc-scrollbar-track: #12151A;
-  --sc-scrollbar-thumb: #374151;
+  --sc-scrollbar-track: #12121E;
+  --sc-scrollbar-thumb: #3B3854;
 
-  /* Radius */
+  /* Radius (restrained 6-10px per Section 1.3) */
   --sc-radius-sm: 6px;
   --sc-radius-md: 8px;
-  --sc-radius-lg: 12px;
+  --sc-radius-lg: 10px;
   --sc-radius-pill: 999px;
 
   /* Shadows */
-  --sc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --sc-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.36);
-  --sc-shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --sc-shadow-sm: 0 1px 2px rgba(4, 3, 10, 0.32);
+  --sc-shadow-md: 0 4px 12px rgba(4, 3, 10, 0.42);
+  --sc-shadow-lg: 0 8px 28px rgba(4, 3, 10, 0.56);
 }
 
-/* === Light Mode Override === */
+/* === Light Mode Override (Section 1.2) === */
 [data-theme="light"] {
   color-scheme: light;
 
-  --sc-canvas: #FAFAFA;
+  --sc-canvas: #FAF9FD;
   --sc-surface: #FFFFFF;
-  --sc-elevated: #F3F4F6;
+  --sc-elevated: #F1EFF7;
   --sc-input: #FFFFFF;
 
-  --sc-border: #E5E7EB;
-  --sc-border-hover: #D1D5DB;
-  --sc-border-focus: rgba(37, 99, 235, 0.5);
+  --sc-border: #DDD9E8;
+  --sc-border-hover: #C4BED6;
+  --sc-border-focus: rgba(105, 48, 195, 0.5);
 
   /* WCAG AA >= 4.5:1 verified text tokens on light surfaces */
-  --sc-text-primary: #111827;
-  --sc-text-secondary: #4B5563;
-  --sc-text-muted: #525B68;
-  --sc-text-code: #1F2937;
+  --sc-text-primary: #191624;
+  --sc-text-secondary: #514B64;
+  --sc-text-muted: #5B5570;
+  --sc-text-code: #2D2640;
 
-  --sc-accent: #2563EB;
-  --sc-accent-hover: #1D4ED8;
-  --sc-accent-text-ui: #1D4ED8;
-  --sc-accent-subtle: rgba(37, 99, 235, 0.08);
+  --sc-pink: #A72078;
+  --sc-violet: #6741C2;
+  --sc-brand-gradient: linear-gradient(135deg, #A72078 0%, #6741C2 60%, #6930C3 100%);
+
+  --sc-accent: #6930C3;
+  --sc-accent-hover: #5723AA;
+  --sc-accent-text-ui: #6741C2;
+  --sc-accent-subtle: rgba(167, 139, 250, 0.14);
   --sc-accent-text: #FFFFFF;
 
-  --sc-get: #047857;
-  --sc-get-bg: rgba(16, 185, 129, 0.12);
-  --sc-get-border: rgba(4, 120, 87, 0.28);
+  --sc-get: #167548;
+  --sc-get-bg: rgba(74, 222, 160, 0.18);
+  --sc-get-border: rgba(22, 117, 72, 0.3);
 
-  --sc-post: #1D4ED8;
-  --sc-post-bg: rgba(59, 130, 246, 0.12);
-  --sc-post-border: rgba(29, 78, 216, 0.28);
+  --sc-post: #6741C2;
+  --sc-post-bg: rgba(167, 139, 250, 0.16);
+  --sc-post-border: rgba(103, 65, 194, 0.3);
 
-  --sc-put: #92400E;
-  --sc-put-bg: rgba(245, 158, 11, 0.12);
-  --sc-put-border: rgba(146, 64, 14, 0.28);
+  --sc-put: #925600;
+  --sc-put-bg: rgba(251, 191, 36, 0.18);
+  --sc-put-border: rgba(146, 86, 0, 0.32);
 
-  --sc-patch: #92400E;
-  --sc-patch-bg: rgba(245, 158, 11, 0.12);
-  --sc-patch-border: rgba(146, 64, 14, 0.28);
+  --sc-patch: #A72078;
+  --sc-patch-bg: rgba(255, 117, 200, 0.16);
+  --sc-patch-border: rgba(167, 32, 120, 0.3);
 
-  --sc-delete: #BE123C;
-  --sc-delete-bg: rgba(244, 63, 94, 0.12);
-  --sc-delete-border: rgba(190, 18, 60, 0.28);
+  --sc-delete: #B42339;
+  --sc-delete-bg: rgba(255, 129, 140, 0.16);
+  --sc-delete-border: rgba(180, 35, 57, 0.3);
 
-  --sc-method-other: #4B5563;
-  --sc-method-other-bg: rgba(107, 114, 128, 0.12);
-  --sc-method-other-border: rgba(75, 85, 99, 0.28);
+  --sc-method-other: #514B64;
+  --sc-method-other-bg: rgba(81, 75, 100, 0.10);
+  --sc-method-other-border: rgba(81, 75, 100, 0.25);
 
-  --sc-safe: #047857;
-  --sc-safe-bg: rgba(16, 185, 129, 0.10);
-  --sc-warning: #92400E;
-  --sc-warning-bg: rgba(245, 158, 11, 0.12);
-  --sc-breaking: #BE123C;
-  --sc-breaking-bg: rgba(244, 63, 94, 0.10);
-  --sc-info: #4338CA;
-  --sc-info-bg: rgba(99, 102, 241, 0.10);
-  --sc-success: #047857;
-  --sc-success-bg: rgba(16, 185, 129, 0.10);
+  --sc-safe: #167548;
+  --sc-safe-bg: rgba(74, 222, 160, 0.16);
+  --sc-warning: #925600;
+  --sc-warning-bg: rgba(251, 191, 36, 0.18);
+  --sc-breaking: #B42339;
+  --sc-breaking-bg: rgba(255, 129, 140, 0.16);
+  --sc-info: #6741C2;
+  --sc-info-bg: rgba(167, 139, 250, 0.16);
+  --sc-success: #167548;
+  --sc-success-bg: rgba(74, 222, 160, 0.16);
 
-  --sc-drawer-bg: rgba(255, 255, 255, 0.97);
-  --sc-drawer-header-bg: rgba(249, 250, 251, 0.90);
-  --sc-backdrop: rgba(15, 23, 42, 0.35);
+  --sc-drawer-bg: rgba(255, 255, 255, 0.98);
+  --sc-drawer-header-bg: rgba(241, 239, 247, 0.92);
+  --sc-backdrop: rgba(25, 22, 36, 0.38);
 
   --sc-sidebar-bg: #FFFFFF;
 
-  --sc-scrollbar-track: #F3F4F6;
-  --sc-scrollbar-thumb: #9CA3AF;
+  --sc-scrollbar-track: #F1EFF7;
+  --sc-scrollbar-thumb: #C4BED6;
 
-  --sc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --sc-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
-  --sc-shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.12);
+  --sc-shadow-sm: 0 1px 2px rgba(25, 22, 36, 0.05);
+  --sc-shadow-md: 0 4px 12px rgba(25, 22, 36, 0.08);
+  --sc-shadow-lg: 0 8px 28px rgba(25, 22, 36, 0.12);
 }

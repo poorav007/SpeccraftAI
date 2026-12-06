@@ -62,10 +62,20 @@ const click = text => evaluate(`(() => {
 })()`);
 const edit = (selector, value) => evaluate(`(() => {
   const el=document.querySelector(${JSON.stringify(selector)});
-  if(!el) throw Error('Missing input');
+  if(!el) throw Error('Missing input: '+${JSON.stringify(selector)});
+  if(el.__cmView) {
+    const view = el.__cmView;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: ${JSON.stringify(value)} } });
+    return;
+  }
   const prototype=el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;
   Object.getOwnPropertyDescriptor(prototype,'value').set.call(el,${JSON.stringify(value)});
   el.dispatchEvent(new Event('input',{bubbles:true}));
+})()`);
+const readEditor = selector => evaluate(`(() => {
+  const el=document.querySelector(${JSON.stringify(selector)});
+  if(!el) throw Error('Missing editor: '+${JSON.stringify(selector)});
+  return el.__cmView ? el.__cmView.state.doc.toString() : el.value;
 })()`);
 const state = () => evaluate("JSON.parse(localStorage.getItem('speccraft'))");
 const valid = () => until("JSON.parse(localStorage.getItem('speccraft'))?.draft?.status==='valid'");
@@ -93,7 +103,7 @@ try {
   const source = await evaluate(`document.querySelector(${JSON.stringify(codeSelector)}).value`);
   await click("Run AST Extraction");
   await until("JSON.parse(localStorage.getItem('speccraft')||'{}').endpoints?.length===3");
-  await click("Editor");
+  await click("Specification");
   await click("Regenerate from source");
   await valid();
   pass("sample snippet import and real backend generation");
@@ -120,16 +130,16 @@ try {
   await until("!!document.querySelector('.scalar-api-reference')", 30000);
   assert.equal(await evaluate("[...document.querySelectorAll('button,a')].some(b=>b.innerText.includes('Download OpenAPI Document'))"), false);
   assert.equal((await state()).specs["parsed-preview"].info.description, spec.info.description);
-  await click("Export");
+  await click("Export & Share");
   assert.equal(await evaluate("document.body.innerText.includes('Exports blocked')"), true);
   await navigate();
-  await click("Editor");
-  assert.equal(await evaluate("document.querySelector('#spec-split-editor').value"), "{invalid browser draft");
+  await click("Specification");
+  assert.equal(await readEditor("#spec-split-editor"), "{invalid browser draft");
   assert.ok(Object.keys((await state()).parseMetadata.schemas).length);
   pass("invalid draft blocks editor, embedded preview and Export Center downloads; refresh retains draft and schemas");
   await edit("#spec-split-editor", JSON.stringify(spec, null, 2));
   await valid();
-  await click("Diff");
+  await click("Change Review");
   await click("Load Shop API Preset (v1 vs v2)");
   await until("!!JSON.parse(localStorage.getItem('speccraft')).diff?.report");
   const diff = (await state()).diff;
@@ -138,17 +148,48 @@ try {
   await until("document.querySelector('.sc-right-ai-sidebar').innerText.includes('breaking change(s)')");
   await evaluate("document.querySelector('[aria-label=\"Dismiss AI Assistant\"]').click()");
   pass("AI Assistant receives the completed comparison");
-  await click("Editor");
+  await click("Specification");
   await delay(1000);
   assert.deepEqual((await state()).diff, diff);
-  await click("Diff");
+  await click("Change Review");
   assert.equal(await evaluate("document.querySelector('#diff-s2-input').value"), diff.targetText);
   pass("completed comparison survives unchanged editor visits and navigation");
-  await click("Editor");
+  await click("Specification");
   await edit("#spec-split-editor", JSON.stringify({ ...spec, "x-edit": true }, null, 2));
   await valid();
   assert.equal((await state()).diff, null);
   pass("editing the specification invalidates previous comparison");
+
+  // Phase 2 checks: API Explorer selection/filter persistence, CodeMirror theme/search/undo, collapsible nav & split resizer
+  await click("API Explorer");
+  await until("document.body.innerText.includes('API Explorer')");
+  await edit("#explorer-search-input", "items/{item_id}");
+  await evaluate("[...document.querySelectorAll('[role=\"tab\"]')].find(b=>b.innerText.startsWith('Parameters'))?.click()");
+  await click("Specification");
+  await click("API Explorer");
+  assert.equal(await evaluate("document.querySelector('#explorer-search-input').value"), "items/{item_id}");
+  assert.equal(await evaluate("document.querySelector('[role=\"tab\"][aria-selected=\"true\"]').innerText.includes('Parameters')"), true);
+  await evaluate("document.querySelector('[aria-label=\"Clear search\"]')?.click()");
+  assert.equal(await evaluate("document.body.innerText.includes('Copilot')"), false);
+  pass("API Explorer preserves selection/filter state across navigation and avoids Copilot branding");
+
+  await click("Specification");
+  await click("Find");
+  await until("!!document.querySelector('.cm-search')");
+  await evaluate("[...document.querySelectorAll('[aria-label=\"Switch to light theme\"]')].find(b=>b.getClientRects().length)?.click()");
+  await until("document.documentElement.dataset.theme==='light'");
+  assert.ok((await readEditor("#spec-split-editor")).includes("x-edit"));
+  await evaluate("[...document.querySelectorAll('[aria-label=\"Switch to dark theme\"]')].find(b=>b.getClientRects().length)?.click()");
+  await until("document.documentElement.dataset.theme==='dark'");
+  await evaluate("document.querySelector('[aria-label=\"Collapse navigation sidebar\"]')?.click()");
+  await until("document.querySelector('.sc-app-layout').dataset.navCollapsed==='true'");
+  await evaluate("document.querySelector('[aria-label=\"Expand navigation sidebar\"]')?.click()");
+  await until("document.querySelector('.sc-app-layout').dataset.navCollapsed==='false'");
+  await evaluate("document.querySelector('[aria-label=\"Resize editor and preview panes\"]')?.focus()");
+  const splitBefore = await evaluate("Number(document.querySelector('[aria-label=\"Resize editor and preview panes\"]').getAttribute('aria-valuenow'))");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
+  await until(`Number(document.querySelector('[aria-label="Resize editor and preview panes"]').getAttribute('aria-valuenow')) > ${splitBefore}`);
+  pass("CodeMirror 6 search/theme preservation, collapsible navigation, and keyboard-resizable split panes");
 
   await click("Import");
   await click("Direct Code Editor");
@@ -157,7 +198,7 @@ try {
   await until("JSON.parse(localStorage.getItem('speccraft')).endpoints.length===4");
   assert.equal((await state()).specs["parsed-preview"].info.description, spec.info.description);
   assert.equal(await evaluate("document.body.innerText.includes('Source changed')"), true);
-  await click("Editor");
+  await click("Specification");
   await click("Synchronize with source");
   await until("!!JSON.parse(localStorage.getItem('speccraft')).specs['parsed-preview'].paths['/browser-new']");
   await valid();
@@ -171,14 +212,14 @@ try {
   holdParse = true;
   await click("Run AST Extraction");
   while (!heldRequest) await delay(100);
-  await click("Editor");
+  await click("Specification");
   holdParse = false;
   await send("Fetch.continueRequest", { requestId: heldRequest });
   await delay(1000);
   assert.equal((await state()).project.importId, importId);
   pass("late import response cannot update the project after navigation");
 
-  await click("Export");
+  await click("Export & Share");
   await delay(1000);
   for (const label of ["Download JSON", "Download YAML", "Download Postman", "Download Report", "TypeScript SDK (.ts)", "Python SDK (.py)", "Download Mock Server (.py)", "Handoff (.html)", "Download Complete Bundle (.zip)"]) {
     const before = downloads.size;
@@ -269,12 +310,17 @@ try {
 
   }
   await send("Fetch.disable");
-  for (const width of [390, 768, 1366]) {
-    await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width === 390 });
+  for (const width of [360, 390, 768, 1024, 1366, 1440]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 });
     await evaluate("document.querySelector('[aria-label=\"Dismiss AI Assistant\"]')?.click()");
     await delay(300);
     assert.equal(await evaluate("[...document.querySelectorAll('[aria-label=\"Open AI Assistant\"]')].filter(b=>b.getClientRects().length && getComputedStyle(b).visibility!=='hidden').length"), 1);
-    assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth+1"), `page overflow at ${width}`);
+    for (const screenBtn of ["Import", "API Explorer", "Specification", "Change Review", "Export & Share"]) {
+      await click(screenBtn);
+      await delay(150);
+      assert.ok(await evaluate("document.documentElement.scrollWidth<=innerWidth+1"), `page overflow at ${width} on ${screenBtn}`);
+    }
+    await click("Import");
     await evaluate("document.querySelector('[aria-label=\"Open AI Assistant\"]').click()");
     await until("document.activeElement?.id==='ai-copilot-input'");
     await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -284,7 +330,7 @@ try {
     await evaluate("[...document.querySelectorAll('[aria-label=\"Switch to dark theme\"]')].find(b=>b.getClientRects().length)?.click()");
     await until("document.documentElement.dataset.theme==='dark'");
   }
-  pass("single launcher at mobile/tablet/desktop widths, keyboard focus/Escape, theme switching and no import-page overflow");
+  pass("single launcher and zero horizontal overflow across all screens at 360/390/768/1024/1366/1440px, keyboard Escape, and dark/light themes");
   await fs.mkdir("tmp", { recursive: true });
   await delay(400);
   const screenshot = await send("Page.captureScreenshot", { format: "png" });

@@ -191,12 +191,13 @@ export async function checkBackendHealth({
  * @param {string} [filename='main.py'] - Virtual filename.
  * @returns {Promise<{ ok: boolean, result?: object, error?: string }>}
  */
-export async function parseCodeSnippet(code, filename = "main.py", projectId = null) {
+export async function parseCodeSnippet(code, filename = "main.py", projectId = null, signal = null) {
   try {
     const res = await fetchWithTimeout(`${API_BASE_URL}/parse/json`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code, filename, ...(projectId ? { project_id: projectId } : {}) }),
+      signal,
     });
 
     const body = await res.json();
@@ -205,6 +206,9 @@ export async function parseCodeSnippet(code, filename = "main.py", projectId = n
     }
     return { ok: true, result: body };
   } catch (err) {
+    if (err.name === "AbortError" && signal?.aborted) {
+      return { ok: false, aborted: true, error: "Import cancelled." };
+    }
     return { ok: false, error: err.message || "Failed to communicate with backend parser." };
   }
 }
@@ -215,7 +219,7 @@ export async function parseCodeSnippet(code, filename = "main.py", projectId = n
  * @param {File} file - Browser File object.
  * @returns {Promise<{ ok: boolean, result?: object, error?: string }>}
  */
-export async function uploadAndParseArchive(file, projectId = null) {
+export async function uploadAndParseArchive(file, projectId = null, signal = null) {
   try {
     const formData = new FormData();
     formData.append("file", file, file.name);
@@ -224,6 +228,7 @@ export async function uploadAndParseArchive(file, projectId = null) {
     const res = await fetchWithTimeout(`${API_BASE_URL}/parse`, {
       method: "POST",
       body: formData,
+      signal,
     }, 45000);
 
     const body = await res.json();
@@ -232,6 +237,9 @@ export async function uploadAndParseArchive(file, projectId = null) {
     }
     return { ok: true, result: body };
   } catch (err) {
+    if (err.name === "AbortError" && signal?.aborted) {
+      return { ok: false, aborted: true, error: "Import cancelled." };
+    }
     return { ok: false, error: err.message || "Failed to upload project archive to backend." };
   }
 }
@@ -551,12 +559,13 @@ export async function exportHandoffHtml(
 /**
  * Fetches & parses a public GitHub repository URL via backend /api/parse/github.
  */
-export async function parseGithubRepo(repoUrl, ref = null, projectId = null) {
+export async function parseGithubRepo(repoUrl, ref = null, projectId = null, signal = null) {
   try {
     const res = await fetchWithTimeout(`${API_BASE_URL}/parse/github`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ repo_url: repoUrl, ref: ref || null, ...(projectId ? { project_id: projectId } : {}) }),
+      signal,
     }, 45000);
     const body = await res.json();
     if (!res.ok) {
@@ -564,6 +573,9 @@ export async function parseGithubRepo(repoUrl, ref = null, projectId = null) {
     }
     return { ok: true, result: body };
   } catch (err) {
+    if (err.name === "AbortError" && signal?.aborted) {
+      return { ok: false, aborted: true, error: "Import cancelled." };
+    }
     return { ok: false, error: err.message || "Failed to import GitHub repository." };
   }
 }

@@ -34,6 +34,8 @@ export default function AiCopilotDrawer({
   schemas = {},
   spec = null,
   diffReport = null,
+  activeEndpoint = null,
+  externalPrompt = null,
   onNavigate,
 }) {
   const [prompt, setPrompt] = useState("");
@@ -51,10 +53,19 @@ export default function AiCopilotDrawer({
   const isResizingRef = useRef(false);
 
   const isExpanded = width >= EXPANDED_WIDTH - 20;
+  const lastExternalPromptId = useRef(null);
 
   useEffect(() => {
     if (isOpen) inputRef.current?.focus();
   }, [isOpen]);
+
+  useEffect(() => {
+    if (externalPrompt?.id && externalPrompt.id !== lastExternalPromptId.current && externalPrompt.text) {
+      lastExternalPromptId.current = externalPrompt.id;
+      setPrompt(externalPrompt.text);
+      if (isOpen) inputRef.current?.focus();
+    }
+  }, [externalPrompt, isOpen]);
 
   useEffect(() => {
     function onPointerMove(e) {
@@ -155,7 +166,9 @@ export default function AiCopilotDrawer({
               AI Assistant
             </h2>
             <div className="text-muted sc-tabular-nums text-truncate" style={{ fontSize: "11px" }}>
-              {endpoints.length} route(s) &middot; {undocumentedCount} undocumented
+              {activeEndpoint
+                ? `${(activeEndpoint.method || "").toUpperCase()} ${activeEndpoint.path}`
+                : `${endpoints.length} route(s) · ${undocumentedCount} undocumented`}
             </div>
           </div>
         </div>

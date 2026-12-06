@@ -105,11 +105,11 @@ export default function ExportCenterPage({
 
   if (!spec) {
     return (
-      <div className="sc-card sc-dropzone text-center py-5 my-4 px-3" role="region" aria-label="Export Center Empty State">
-        <span className="badge bg-secondary border mb-2">Export Center</span>
+      <div className="sc-card sc-dropzone text-center py-5 my-4 px-3" role="region" aria-label="Export and Share Empty State">
+        <span className="badge bg-secondary border mb-2">Export &amp; Share</span>
         <h1 className="h4 fw-bold">No Active OpenAPI Specification</h1>
         <p className="text-secondary small mx-auto mb-4" style={{ maxWidth: "520px" }}>
-          Import a codebase or generate a specification in Spec Editor to export OpenAPI JSON/YAML, Postman collections, SDKs, mock servers, and client handoffs.
+          Import a codebase or generate a specification in Specification to export OpenAPI JSON/YAML, Postman collections, SDKs, mock servers, and client handoffs.
         </p>
         <div className="d-flex justify-content-center gap-2 flex-wrap">
           <button
@@ -118,7 +118,7 @@ export default function ExportCenterPage({
             onClick={() => onNavigate?.("import")}
           >
             <ArrowLeft size={14} aria-hidden="true" />
-            <span>Go to Codebase Import</span>
+            <span>Go to Import</span>
           </button>
           {onLoadSampleSpec && (
             <button
@@ -127,7 +127,7 @@ export default function ExportCenterPage({
               onClick={() => onLoadSampleSpec(SAMPLE_SHOP_V1)}
             >
               <Sparkles size={14} aria-hidden="true" />
-              <span>Load Sample E-Commerce Spec</span>
+              <span>Load Sample E-Commerce Spec (Demo)</span>
             </button>
           )}
         </div>
@@ -329,7 +329,7 @@ export default function ExportCenterPage({
             onClick={() => onNavigate?.("editor")}
           >
             <ArrowLeft size={13} aria-hidden="true" />
-            <span>Back to Spec Editor</span>
+            <span>Back to Specification</span>
           </button>
         </div>
 

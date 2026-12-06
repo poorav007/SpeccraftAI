@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { locateSpecIssueLine } from "../src/utils/specEditorHelpers.js";
 
 describe("specEditor and validation reporting test suite", () => {
   const sampleValidationReport = {
@@ -71,6 +72,29 @@ describe("specEditor and validation reporting test suite", () => {
     const parsed = JSON.parse(serialized);
     expect(parsed.openapi).toBe("3.0.3");
     expect(parsed.paths["/ping"].get.responses["200"].description).toBe("pong");
+  });
+
+  it("locates line numbers for OpenAPI validation paths and explicit lines", () => {
+    const doc = [
+      "{",
+      '  "openapi": "3.0.3",',
+      '  "paths": {',
+      '    "/users/{user_id}": {',
+      '      "get": {}',
+      "    }",
+      "  },",
+      '  "components": {',
+      '    "schemas": {',
+      '      "OrderPayload": {}',
+      "    }",
+      "  }",
+      "}",
+    ].join("\n");
+
+    expect(locateSpecIssueLine(doc, { path: "/users/{user_id}.get" })).toBe(4);
+    expect(locateSpecIssueLine(doc, { path: "#/components/schemas/OrderPayload" })).toBe(10);
+    expect(locateSpecIssueLine(doc, { line: 7, path: "/users/{user_id}" })).toBe(7);
+    expect(locateSpecIssueLine(doc, { path: "root" })).toBe(1);
   });
 });
 

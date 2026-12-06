@@ -5,33 +5,89 @@ import {
   ArrowRight,
   CheckCircle2,
   Code2,
+  Compass,
   GitBranch,
   Layers,
+  LayoutList,
+  Search,
   Sparkles,
   X,
 } from "lucide-react";
+import EndpointInspector from "../components/analysis/EndpointInspector.jsx";
 import MetadataEditor from "../components/analysis/MetadataEditor.jsx";
 import ParameterInspector from "../components/analysis/ParameterInspector.jsx";
 import RouteTable from "../components/analysis/RouteTable.jsx";
 import { enrichEndpointDocs } from "../services/apiClient.js";
-import { bulkEnrichEndpoints, getUndocumentedEndpoints } from "../utils/aiHelpers.js";
+import { bulkEnrichEndpoints, getEndpointKey, getUndocumentedEndpoints } from "../utils/aiHelpers.js";
+import {
+  computeMethodStats,
+  extractAllTags,
+  filterEndpoints,
+  getMethodBadgeClass,
+} from "../utils/routeHelpers.js";
+
+function groupEndpoints(endpoints = [], groupBy = "tag") {
+  const groups = new Map();
+  for (const ep of endpoints) {
+    let groupName = "General";
+    if (groupBy === "module") {
+      groupName = ep.source_file || "inline";
+    } else if (groupBy === "tag") {
+      if (Array.isArray(ep.tags) && ep.tags.length > 0) {
+        groupName = ep.tags[0];
+      } else {
+        const segment = String(ep.path || "").split("/").filter(Boolean)[0];
+        groupName = segment ? `/${segment}` : "Root";
+      }
+    } else {
+      groupName = "All Endpoints";
+    }
+    if (!groups.has(groupName)) groups.set(groupName, []);
+    groups.get(groupName).push(ep);
+  }
+  return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b));
+}
 
 /**
- * Screen 2: AST Analysis & Route Review Page.
+ * Screen 2: API Explorer & Endpoint Inspector.
+ * Preserves advanced AST metrics/diagnostics while focusing on developer API exploration.
  */
 export default function AstAnalysisPage({
   endpoints = [],
   schemas = {},
+  spec = null,
+  project = null,
   metrics = null,
   diagnostics = [],
   orphanedOverlayKeys = [],
+  explorerState: controlledExplorerState,
+  onExplorerStateChange,
   onDismissOrphanedKey,
   onUpdateEndpoint,
   onBulkUpdateEndpoints,
+  onInspectInSpec,
+  onTestInReference,
+  onAskAiAboutEndpoint,
   onNavigate,
 }) {
-  const [inspectingEndpoint, setInspectingEndpoint] = useState(null);
-  const [lastInspectingEndpoint, setLastInspectingEndpoint] = useState(null);
+  const [localExplorerState, setLocalExplorerState] = useState({
+    selectedKey: endpoints[0] ? getEndpointKey(endpoints[0]) : null,
+    search: "",
+    method: "ALL",
+    tag: "ALL",
+    hasWarningsOnly: false,
+    groupBy: "tag",
+    activeTab: "overview",
+    layoutMode: "explorer",
+  });
+  const explorerState = controlledExplorerState ?? localExplorerState;
+  const setExplorerState = (updater) => {
+    const next = typeof updater === "function" ? updater(explorerState) : { ...explorerState, ...updater };
+    if (onExplorerStateChange) onExplorerStateChange(next);
+    else setLocalExplorerState(next);
+  };
+
+  const [tableInspectingEndpoint, setTableInspectingEndpoint] = useState(null);
   const [editingEndpoint, setEditingEndpoint] = useState(null);
   const [lastEditingEndpoint, setLastEditingEndpoint] = useState(null);
   const [saveToast, setSaveToast] = useState(null);
@@ -42,8 +98,34 @@ export default function AstAnalysisPage({
 
   useEffect(() => () => bulkAbortRef.current?.abort(), []);
 
-  const undocumentedCount = useMemo(
-    () => getUndocumentedEndpoints(endpoints).length,
+  const methodStats = useMemo(() => computeMethodStats(endpoints), [endpoints]);
+  const allTags = useMemo(() => extractAllTags(endpoints), [endpoints]);
+  const undocumentedCount = useMemo(() => getUndocumentedEndpoints(endpoints).length, [endpoints]);
+
+  const filteredEndpoints = useMemo(
+    () =>
+      filterEndpoints(endpoints, {
+        search: explorerState.search,
+        method: explorerState.method,
+        tag: explorerState.tag,
+        hasWarningsOnly: explorerState.hasWarningsOnly,
+      }),
+    [endpoints, explorerState.search, explorerState.method, explorerState.tag, explorerState.hasWarningsOnly]
+  );
+
+  const groupedEndpoints = useMemo(
+    () => groupEndpoints(filteredEndpoints, explorerState.groupBy),
+    [filteredEndpoints, explorerState.groupBy]
+  );
+
+  const selectedEndpoint = useMemo(() => {
+    if (endpoints.length === 0) return null;
+    const match = endpoints.find((ep) => getEndpointKey(ep) === explorerState.selectedKey);
+    return match || filteredEndpoints[0] || endpoints[0];
+  }, [endpoints, filteredEndpoints, explorerState.selectedKey]);
+
+  const totalEndpointWarnings = useMemo(
+    () => endpoints.reduce((sum, ep) => sum + ((ep.warnings && ep.warnings.length) || 0), 0),
     [endpoints]
   );
 
@@ -71,8 +153,8 @@ export default function AstAnalysisPage({
       onBulkUpdateEndpoints?.(res.updatedEndpoints);
       setSaveToast(
         res.cancelled
-          ? `Cancelled bulk enrichment. Saved ${res.enrichedCount} AI-drafted route(s) for review.`
-          : `AI-drafted documentation for ${res.enrichedCount} route(s). Review & accept in Metadata Editor.`
+          ? `Cancelled enrichment. Saved ${res.enrichedCount} AI-drafted route(s) for review.`
+          : `AI-drafted documentation for ${res.enrichedCount} route(s). Review in Metadata Editor.`
       );
       setTimeout(() => setSaveToast(null), 5000);
     } else if (res.cancelled) {
@@ -81,24 +163,12 @@ export default function AstAnalysisPage({
     }
   }
 
-  function handleCancelBulkEnrich() {
-    bulkAbortRef.current?.abort();
-  }
-
   function restoreOpenerFocus() {
     const opener = openerRef.current;
     openerRef.current = null;
     if (opener && typeof opener.focus === "function") {
       requestAnimationFrame(() => opener.focus());
     }
-  }
-
-  function openInspector(ep) {
-    if (!openerRef.current && document.activeElement instanceof HTMLElement) {
-      openerRef.current = document.activeElement;
-    }
-    setLastInspectingEndpoint(ep);
-    setInspectingEndpoint(ep);
   }
 
   function openEditor(ep) {
@@ -125,12 +195,36 @@ export default function AstAnalysisPage({
       {/* Studio Page Header */}
       <div className="sc-page-header">
         <div>
-          <h1 className="sc-page-title">AST Analysis &amp; Route Review</h1>
+          <h1 className="sc-page-title">API Explorer</h1>
           <p className="sc-page-subtitle">
-            Inspect extracted endpoints, review parameter typings, and refine documentation metadata with AI assistance.
+            Browse extracted endpoints by tag or source module, inspect schemas and parameters, and jump directly to specification editing or testing.
           </p>
         </div>
+
         <div className="d-flex align-items-center gap-2 flex-wrap">
+          {endpoints.length > 0 && (
+            <div className="sc-segmented" role="group" aria-label="Explorer layout mode">
+              <button
+                type="button"
+                className={`sc-segmented-btn ${explorerState.layoutMode !== "table" ? "active" : ""}`}
+                aria-pressed={explorerState.layoutMode !== "table"}
+                onClick={() => setExplorerState({ ...explorerState, layoutMode: "explorer" })}
+              >
+                <Compass size={13} aria-hidden="true" />
+                <span>Inspector</span>
+              </button>
+              <button
+                type="button"
+                className={`sc-segmented-btn ${explorerState.layoutMode === "table" ? "active" : ""}`}
+                aria-pressed={explorerState.layoutMode === "table"}
+                onClick={() => setExplorerState({ ...explorerState, layoutMode: "table" })}
+              >
+                <LayoutList size={13} aria-hidden="true" />
+                <span>Table</span>
+              </button>
+            </div>
+          )}
+
           {undocumentedCount > 0 && !bulkEnriching && (
             <button
               type="button"
@@ -156,7 +250,7 @@ export default function AstAnalysisPage({
               <button
                 type="button"
                 className="btn btn-sm btn-outline-danger"
-                onClick={handleCancelBulkEnrich}
+                onClick={() => bulkAbortRef.current?.abort()}
               >
                 <X size={13} aria-hidden="true" />
                 <span>Cancel</span>
@@ -170,7 +264,7 @@ export default function AstAnalysisPage({
               onClick={() => onNavigate("import")}
             >
               <ArrowLeft size={14} aria-hidden="true" />
-              <span>Back to Importer</span>
+              <span>Back to Import</span>
             </button>
           )}
           {endpoints.length > 0 && onNavigate && (
@@ -179,7 +273,7 @@ export default function AstAnalysisPage({
               className="btn btn-sm btn-outline-primary"
               onClick={() => onNavigate("editor")}
             >
-              <span>Proceed to Spec Editor</span>
+              <span>Open Specification</span>
               <ArrowRight size={14} aria-hidden="true" />
             </button>
           )}
@@ -203,7 +297,7 @@ export default function AstAnalysisPage({
         </div>
       )}
 
-      {/* Orphaned Overlay Warning (detects renamed/deleted routes in speccraft.overlay.json) */}
+      {/* Orphaned Overlay Warning */}
       {orphanedOverlayKeys.length > 0 && (
         <div className="alert alert-warning py-2 px-3 small mb-3" role="alert">
           <div className="fw-bold mb-1 d-flex align-items-center gap-2">
@@ -241,7 +335,7 @@ export default function AstAnalysisPage({
             <div className="sc-metric-card">
               <div className="sc-metric-label">
                 <GitBranch size={13} aria-hidden="true" />
-                <span>Routes Extracted</span>
+                <span>Endpoints</span>
               </div>
               <div className="sc-metric-value text-primary">{endpoints.length}</div>
             </div>
@@ -280,31 +374,238 @@ export default function AstAnalysisPage({
         </div>
       )}
 
-      {/* Main Route Table */}
-      <RouteTable
-        endpoints={endpoints}
-        onInspectEndpoint={openInspector}
-        onEditEndpoint={openEditor}
-        onNavigateToImport={() => onNavigate?.("import")}
-      />
+      {/* Empty State */}
+      {endpoints.length === 0 ? (
+        <div className="sc-card sc-dropzone text-center p-5">
+          <div className="mb-3 text-muted" aria-hidden="true">
+            <Compass size={32} strokeWidth={1.5} />
+          </div>
+          <h2 className="h5 fw-bold mb-2">No Project Imported Yet</h2>
+          <p className="text-secondary small mx-auto mb-4" style={{ maxWidth: "460px" }}>
+            Import a public GitHub repository, upload a project archive, or paste FastAPI/Flask/Express code to explore endpoints, parameters, and schemas.
+          </p>
+          {onNavigate && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => onNavigate("import")}>
+              <span>Go to Import</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      ) : explorerState.layoutMode === "table" ? (
+        /* Preserved AST Route Table View */
+        <RouteTable
+          endpoints={endpoints}
+          onInspectEndpoint={(ep) => {
+            setTableInspectingEndpoint(ep);
+            setExplorerState({ ...explorerState, selectedKey: getEndpointKey(ep) });
+          }}
+          onEditEndpoint={openEditor}
+          onNavigateToImport={() => onNavigate?.("import")}
+        />
+      ) : (
+        /* Developer-First 2-Pane API Explorer + Endpoint Inspector */
+        <div className="sc-explorer-grid">
+          {/* Left Filterable Grouped Endpoint List */}
+          <aside className="sc-card overflow-hidden sc-explorer-list-panel" aria-label="Endpoints list">
+            <div className="p-3 border-bottom d-flex flex-column gap-2" style={{ background: "var(--sc-elevated)" }}>
+              <div className="input-group input-group-sm">
+                <span className="input-group-text" aria-hidden="true">
+                  <Search size={13} />
+                </span>
+                <label htmlFor="explorer-search-input" className="visually-hidden">
+                  Search endpoints
+                </label>
+                <input
+                  id="explorer-search-input"
+                  type="text"
+                  className="form-control"
+                  placeholder="Search path, summary, tag..."
+                  value={explorerState.search}
+                  onChange={(e) => setExplorerState({ ...explorerState, search: e.target.value })}
+                />
+                {explorerState.search && (
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary"
+                    aria-label="Clear search"
+                    onClick={() => setExplorerState({ ...explorerState, search: "" })}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
 
-      {/* Parameter & Schema Inspector Drawer (mounted with inert when closed for exit transition) */}
+              <div className="row g-2">
+                <div className="col-6">
+                  <select
+                    className="form-select form-select-sm"
+                    value={explorerState.tag}
+                    onChange={(e) => setExplorerState({ ...explorerState, tag: e.target.value })}
+                    aria-label="Filter by tag"
+                  >
+                    <option value="ALL">All Tags ({allTags.length})</option>
+                    {allTags.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="col-6">
+                  <select
+                    className="form-select form-select-sm"
+                    value={explorerState.groupBy}
+                    onChange={(e) => setExplorerState({ ...explorerState, groupBy: e.target.value })}
+                    aria-label="Group endpoints"
+                  >
+                    <option value="tag">Group: Tag</option>
+                    <option value="module">Group: File</option>
+                    <option value="flat">Flat List</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="d-flex flex-wrap gap-1" role="group" aria-label="Filter by HTTP method">
+                {["ALL", "GET", "POST", "PUT", "DELETE", "PATCH"].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={`btn btn-sm py-0 px-2 ${explorerState.method === m ? "btn-primary" : "btn-outline-secondary"}`}
+                    style={{ fontSize: "11px" }}
+                    aria-pressed={explorerState.method === m}
+                    onClick={() => setExplorerState({ ...explorerState, method: m })}
+                  >
+                    {m} ({methodStats[m] || 0})
+                  </button>
+                ))}
+              </div>
+
+              {totalEndpointWarnings > 0 && (
+                <div className="form-check form-switch mb-0 small d-flex align-items-center gap-2">
+                  <input
+                    id="explorer-warnings-toggle"
+                    className="form-check-input"
+                    type="checkbox"
+                    checked={explorerState.hasWarningsOnly}
+                    onChange={(e) => setExplorerState({ ...explorerState, hasWarningsOnly: e.target.checked })}
+                  />
+                  <label htmlFor="explorer-warnings-toggle" className="form-check-label text-warning small">
+                    Warnings only ({totalEndpointWarnings})
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="px-3 py-2 border-bottom d-flex justify-content-between align-items-center small text-muted sc-tabular-nums">
+              <span>
+                {filteredEndpoints.length} of {endpoints.length} endpoint(s)
+              </span>
+              {(explorerState.search || explorerState.method !== "ALL" || explorerState.tag !== "ALL" || explorerState.hasWarningsOnly) && (
+                <button
+                  type="button"
+                  className="btn btn-link btn-sm p-0 text-decoration-none"
+                  onClick={() =>
+                    setExplorerState({
+                      ...explorerState,
+                      search: "",
+                      method: "ALL",
+                      tag: "ALL",
+                      hasWarningsOnly: false,
+                    })
+                  }
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+
+            <div className="sc-explorer-scroll">
+              {filteredEndpoints.length === 0 ? (
+                <div className="p-4 text-center small text-muted">
+                  No endpoints match the current filters.
+                </div>
+              ) : (
+                groupedEndpoints.map(([groupName, items]) => (
+                  <div key={groupName}>
+                    <div className="sc-group-header">
+                      <span className="text-truncate">{groupName}</span>
+                      <span className="sc-tabular-nums">{items.length}</span>
+                    </div>
+                    {items.map((ep, idx) => {
+                      const key = getEndpointKey(ep);
+                      const isSelected = selectedEndpoint && getEndpointKey(selectedEndpoint) === key;
+                      const epWarnings = (ep.warnings || []).length;
+                      const paramCount = (ep.parameters || []).length;
+                      return (
+                        <button
+                          key={`${key}-${idx}`}
+                          type="button"
+                          className={`sc-endpoint-item ${isSelected ? "active" : ""}`}
+                          aria-current={isSelected ? "true" : undefined}
+                          onClick={() => setExplorerState({ ...explorerState, selectedKey: key })}
+                        >
+                          <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
+                            <span className={`badge ${getMethodBadgeClass(ep.method)}`} style={{ minWidth: "54px" }}>
+                              {(ep.method || "").toUpperCase()}
+                            </span>
+                            <div className="d-flex align-items-center gap-1 small sc-tabular-nums text-muted">
+                              {paramCount > 0 && <span>{paramCount}p</span>}
+                              {epWarnings > 0 && (
+                                <span className="text-warning d-inline-flex align-items-center gap-1" title={`${epWarnings} warning(s)`}>
+                                  <AlertTriangle size={11} aria-hidden="true" />
+                                  {epWarnings}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="font-monospace fw-semibold small text-break">
+                            {ep.path}
+                          </div>
+                          {ep.summary && (
+                            <div className="small text-secondary text-truncate mt-1">
+                              {ep.summary}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+
+          {/* Right Embedded Detail Inspector */}
+          <EndpointInspector
+            endpoint={selectedEndpoint}
+            schemas={schemas}
+            spec={spec}
+            project={project}
+            activeTab={explorerState.activeTab}
+            onTabChange={(tab) => setExplorerState({ ...explorerState, activeTab: tab })}
+            onEditMetadata={openEditor}
+            onInspectInSpec={onInspectInSpec}
+            onTestInReference={onTestInReference}
+            onAskAi={onAskAiAboutEndpoint}
+          />
+        </div>
+      )}
+
+      {/* Table-mode Parameter Inspector Drawer */}
       <ParameterInspector
-        endpoint={inspectingEndpoint || lastInspectingEndpoint}
-        isOpen={Boolean(inspectingEndpoint)}
+        endpoint={tableInspectingEndpoint}
+        isOpen={Boolean(tableInspectingEndpoint)}
         schemas={schemas}
         onClose={() => {
-          setInspectingEndpoint(null);
+          setTableInspectingEndpoint(null);
           restoreOpenerFocus();
         }}
         onEdit={(ep) => {
-          setInspectingEndpoint(null);
+          setTableInspectingEndpoint(null);
           setLastEditingEndpoint(ep);
           setEditingEndpoint(ep);
         }}
       />
 
-      {/* Metadata Editor Drawer (mounted with inert when closed for exit transition) */}
+      {/* Metadata Editor Drawer */}
       <MetadataEditor
         endpoint={editingEndpoint || lastEditingEndpoint}
         isOpen={Boolean(editingEndpoint)}

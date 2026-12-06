@@ -9,6 +9,7 @@ export default function ValidationPanel({
   report = null,
   isValidating = false,
   onRevalidate,
+  onGoToIssue,
 }) {
   if (isValidating) {
     return (
@@ -103,6 +104,7 @@ export default function ValidationPanel({
                   <th scope="col" style={{ width: "160px" }}>Error Code</th>
                   <th scope="col">Message</th>
                   <th scope="col">Location / Path</th>
+                  {onGoToIssue && <th scope="col" className="text-end" style={{ width: "110px" }}>Locate</th>}
                 </tr>
               </thead>
               <tbody>
@@ -117,6 +119,18 @@ export default function ValidationPanel({
                     <td>
                       <code className="text-secondary small">{err.path || "root"}</code>
                     </td>
+                    {onGoToIssue && (
+                      <td className="text-end">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-secondary py-0 px-2"
+                          style={{ fontSize: "11px" }}
+                          onClick={() => onGoToIssue(err)}
+                        >
+                          Go to line
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

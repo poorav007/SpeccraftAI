@@ -135,7 +135,7 @@ export default function SpecificationDiffPage({
       {/* Studio Page Header */}
       <div className="sc-page-header">
         <div>
-          <h1 className="sc-page-title">Specification Diff Viewer</h1>
+          <h1 className="sc-page-title">Change Review</h1>
           <p className="sc-page-subtitle">
             Compare two OpenAPI 3.0 documents deterministically and catch breaking changes before deploying to consumers.
           </p>
@@ -149,7 +149,7 @@ export default function SpecificationDiffPage({
               onClick={() => onNavigate("editor")}
             >
               <ArrowLeft size={14} aria-hidden="true" />
-              <span>Back to Spec Editor</span>
+              <span>Back to Specification</span>
             </button>
           )}
           <button

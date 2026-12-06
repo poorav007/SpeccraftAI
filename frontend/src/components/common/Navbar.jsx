@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import {
+  Compass,
   Download,
   FileCode2,
   FolderGit2,
-  GitBranch,
   GitCompareArrows,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   RotateCcw,
   Sparkles,
   Sun,
@@ -14,20 +16,26 @@ import {
 import { checkBackendHealth } from "../../services/apiClient.js";
 
 /**
- * Elva-inspired Left Studio Sidebar (240px fixed desktop) that collapses into a
- * sticky top header + 5-item bottom navigation bar on mobile (< 768px).
+ * Left Studio Sidebar (desktop, collapsible 244px <-> 68px) that adapts into a
+ * sticky mobile top header + 5-item bottom navigation bar on mobile (< 768px).
+ *
+ * NOTE (Section 1.1): Temporary <Zap> vector mark remains until the owner-supplied
+ * `speccraft-logo.webp` (500x500 WebP) is placed in the workspace assets directory.
  */
 export default function Navbar({
   activeScreen = "import",
   onSelectScreen,
   endpointCount = 0,
   hasSpec = false,
+  project = null,
   backendStatus: externalBackendStatus,
   onToggleLocalMode,
   onReset,
   onOpenAiCopilot,
   theme = "dark",
   onToggleTheme,
+  navCollapsed = false,
+  onToggleNavCollapse,
 }) {
   const [internalStatus, setInternalStatus] = useState({
     checked: false,
@@ -73,37 +81,42 @@ export default function Navbar({
   const navItems = [
     {
       id: "import",
-      label: "Codebase Import",
+      hash: "#import",
+      label: "Import",
       shortLabel: "Import",
       Icon: FolderGit2,
       badge: null,
     },
     {
       id: "analysis",
-      label: "AST Analysis",
-      shortLabel: "Routes",
-      Icon: GitBranch,
-      badge: endpointCount > 0 ? `${endpointCount} routes` : null,
+      hash: "#explorer",
+      label: "API Explorer",
+      shortLabel: "Explorer",
+      Icon: Compass,
+      badge: endpointCount > 0 ? `${endpointCount}` : null,
       badgeVariant: "sc-pill-accent",
     },
     {
       id: "editor",
-      label: "Spec Editor & Preview",
-      shortLabel: "Editor",
+      hash: "#specification",
+      label: "Specification",
+      shortLabel: "Spec",
       Icon: FileCode2,
       badge: hasSpec ? "Ready" : null,
       badgeVariant: "sc-pill-ready",
     },
     {
       id: "diff",
-      label: "Spec Diff",
-      shortLabel: "Diff",
+      hash: "#review",
+      label: "Change Review",
+      shortLabel: "Review",
       Icon: GitCompareArrows,
       badge: null,
     },
     {
       id: "export",
-      label: "Export Center",
+      hash: "#export",
+      label: "Export & Share",
       shortLabel: "Export",
       Icon: Download,
       badge: null,
@@ -112,6 +125,9 @@ export default function Navbar({
 
   const isDark = theme !== "light";
   const nextThemeLabel = isDark ? "Switch to light theme" : "Switch to dark theme";
+  const projectLabel = project?.origin
+    ? project.origin.replace(/^https?:\/\/github\.com\//i, "")
+    : null;
 
   function renderStatusBadge(compact = false) {
     if (backendStatus.waking && !backendStatus.checked) {
@@ -136,7 +152,7 @@ export default function Navbar({
           title="Connected to SpecCraft Cloud API"
         >
           <span aria-hidden="true">●</span>
-          <span>{compact ? "API Online" : "API Online"}</span>
+          <span>API Online</span>
         </span>
       );
     }
@@ -166,7 +182,7 @@ export default function Navbar({
         >
           <span className="sc-brand-title">
             <span className="sc-brand-mark" aria-hidden="true">
-              <Zap size={14} strokeWidth={2.2} />
+              <Zap size={15} strokeWidth={2.2} />
             </span>
             <span>SpecCraft AI</span>
           </span>
@@ -180,7 +196,7 @@ export default function Navbar({
               className="sc-theme-toggle"
               onClick={onOpenAiCopilot}
               aria-label="Open AI Assistant"
-              title="Open AI Copilot"
+              title="Open AI Assistant"
             >
               <Sparkles size={15} className="text-primary" aria-hidden="true" />
             </button>
@@ -202,8 +218,8 @@ export default function Navbar({
               type="button"
               className="sc-theme-toggle"
               onClick={onReset}
-              aria-label="Reset seed state"
-              title="Reset state to default seed data"
+              aria-label="Reset workspace"
+              title="Reset workspace"
             >
               <RotateCcw size={14} aria-hidden="true" />
             </button>
@@ -213,27 +229,68 @@ export default function Navbar({
 
       {/* Left Studio Sidebar (Desktop) / Bottom Nav Bar (Mobile) */}
       <aside className="sc-sidebar" aria-label="Workspace Sidebar">
-        {/* Top Wordmark */}
-        <div className="sc-sidebar-brand">
+        {/* Top Wordmark + Collapse Button */}
+        <div className="sc-sidebar-brand d-flex align-items-center justify-content-between gap-2">
           <a
-            className="sc-brand-link"
+            className="sc-brand-link min-width-0"
             href="#import"
             onClick={(e) => {
               e.preventDefault();
               onSelectScreen?.("import");
             }}
+            title="SpecCraft AI"
           >
             <span className="sc-brand-title">
               <span className="sc-brand-mark" aria-hidden="true">
-                <Zap size={15} strokeWidth={2.2} />
+                <Zap size={16} strokeWidth={2.2} />
               </span>
-              <span>SpecCraft AI</span>
+              <span className="sc-brand-text text-truncate">SpecCraft AI</span>
             </span>
-            <span className="sc-version-badge">v3.0</span>
           </a>
+
+          {onToggleNavCollapse && (
+            <button
+              type="button"
+              className="sc-theme-toggle flex-shrink-0 d-none d-md-inline-flex"
+              style={{ minWidth: "30px", minHeight: "30px", padding: "0 6px" }}
+              onClick={onToggleNavCollapse}
+              aria-label={navCollapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"}
+              aria-expanded={!navCollapsed}
+              title={navCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {navCollapsed ? (
+                <PanelLeftOpen size={14} aria-hidden="true" />
+              ) : (
+                <PanelLeftClose size={14} aria-hidden="true" />
+              )}
+            </button>
+          )}
         </div>
 
-        <div className="sc-sidebar-section-label">Workflow</div>
+        {/* Active Project / Repository Context */}
+        <div className="sc-sidebar-project-card" aria-label="Active workspace project">
+          <div className="d-flex align-items-center justify-content-between gap-1 mb-1">
+            <span className="text-uppercase fw-semibold text-muted" style={{ fontSize: "10px", letterSpacing: "0.06em" }}>
+              Project
+            </span>
+            {project?.ref && (
+              <span className="badge bg-secondary border font-monospace" style={{ fontSize: "10px" }}>
+                {project.ref}
+              </span>
+            )}
+          </div>
+          {projectLabel ? (
+            <div className="fw-semibold text-truncate font-monospace" title={project.origin} style={{ fontSize: "11.5px" }}>
+              {projectLabel}
+            </div>
+          ) : (
+            <div className="text-muted" style={{ fontSize: "11.5px" }}>
+              No active project loaded
+            </div>
+          )}
+        </div>
+
+        <div className="sc-sidebar-section-label">Workspace</div>
 
         {/* Middle Primary Nav Landmark */}
         <nav className="sc-sidebar-nav" aria-label="Primary">
@@ -246,6 +303,7 @@ export default function Navbar({
                 type="button"
                 className={`sc-nav-item ${isActive ? "active" : ""}`}
                 aria-current={isActive ? "page" : undefined}
+                title={item.label}
                 onClick={() => onSelectScreen?.(item.id)}
               >
                 <span className="sc-nav-item-main">
@@ -263,17 +321,21 @@ export default function Navbar({
           })}
         </nav>
 
-        {/* Bottom Studio Controls */}
-        <div className="sc-sidebar-footer">
+        {/* Bottom Workspace Settings */}
+        <div className="sc-sidebar-footer" aria-label="Workspace settings">
+          <div className="sc-sidebar-footer-label text-uppercase fw-semibold text-muted" style={{ fontSize: "10px", letterSpacing: "0.06em" }}>
+            Settings &amp; Connection
+          </div>
+
           <div className="d-flex flex-column gap-2">
-            <div className="d-flex align-items-center justify-content-between gap-2">
+            <div className="d-flex align-items-center justify-content-between gap-2 sc-sidebar-footer-label">
               {renderStatusBadge(false)}
             </div>
 
             {backendStatus.checked && backendStatus.hasConnectedOnce && onToggleLocalMode && (
               <button
                 type="button"
-                className="btn btn-sm btn-outline-secondary w-100 justify-content-center"
+                className="btn btn-sm btn-outline-secondary w-100 justify-content-center sc-sidebar-footer-label"
                 onClick={onToggleLocalMode}
                 title={
                   backendStatus.manualLocalMode
@@ -292,10 +354,11 @@ export default function Navbar({
                 type="button"
                 className="btn btn-sm btn-outline-secondary flex-grow-1"
                 onClick={onReset}
-                title="Reset state to default seed data"
+                aria-label="Reset workspace"
+                title="Reset workspace"
               >
                 <RotateCcw size={13} aria-hidden="true" />
-                <span>Reset Seed</span>
+                <span className="sc-sidebar-footer-label">Reset</span>
               </button>
             )}
             {onToggleTheme && (

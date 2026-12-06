@@ -5,12 +5,14 @@ import {
   ArrowRight,
   CheckCircle2,
   Code2,
+  FlaskConical,
   Info,
   Link2,
   Play,
   RotateCcw,
   Sparkles,
   UploadCloud,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -53,31 +55,44 @@ def get_item(item_id: int):
 
 export default function ProjectUploader({
   initialEndpoints = [],
+  initialSchemas = {},
+  initialDiagnostics = [],
+  hasActiveDraftOrSpec = false,
   project,
   backendOnline: controlledBackendOnline,
   onBackendConfirmedOnline,
   onParseSuccess,
+  onNavigate,
 }) {
   const requestId = useRef(0);
-  useEffect(() => () => { requestId.current += 1; }, []);
+  const abortControllerRef = useRef(null);
+  useEffect(() => () => {
+    requestId.current += 1;
+    abortControllerRef.current?.abort();
+  }, []);
+
   const [mode, setMode] = useState("github"); // 'github', 'file', or 'code'
-  const [githubUrl, setGithubUrl] = useState("");
-  const [githubRef, setGithubRef] = useState("");
+  const [githubUrl, setGithubUrl] = useState(() =>
+    project?.origin?.startsWith("http") ? project.origin : ""
+  );
+  const [githubRef, setGithubRef] = useState(() => project?.ref || "");
   const [code, setCode] = useState(SAMPLE_FASTAPI_CODE);
   const [selectedFile, setSelectedFile] = useState(null);
   const [endpoints, setEndpoints] = useState(initialEndpoints);
+  const [schemaCount, setSchemaCount] = useState(() => Object.keys(initialSchemas || {}).length);
   const [metrics, setMetrics] = useState(null);
-  const [diagnostics, setDiagnostics] = useState([]);
+  const [diagnostics, setDiagnostics] = useState(initialDiagnostics);
   const [isLoading, setIsLoading] = useState(false);
+  const [progressStage, setProgressStage] = useState(null); // 'fetching' | 'enriching' | 'finalizing'
+  const [fieldErrors, setFieldErrors] = useState({});
   const [autoEnrich, setAutoEnrich] = useState(false);
   const [enrichProgress, setEnrichProgress] = useState(null);
   const [status, setStatus] = useState(null);
-  const [localBackendOnline, setLocalBackendOnline] = useState(null); // true, false, 'waking', or null
+  const [localBackendOnline, setLocalBackendOnline] = useState(null);
 
   const backendOnline =
     controlledBackendOnline !== undefined ? controlledBackendOnline : localBackendOnline;
 
-  // Probe backend health on mount only when rendered standalone without App parent state
   useEffect(() => {
     if (controlledBackendOnline !== undefined) return undefined;
     let mounted = true;
@@ -109,44 +124,120 @@ export default function ProjectUploader({
     if (!file) return;
 
     const lowerName = file.name.toLowerCase();
-    if (!lowerName.endsWith(".zip") && !lowerName.endsWith(".py") && !lowerName.endsWith(".js")) {
+    if (!lowerName.endsWith(".zip") && !lowerName.endsWith(".py") && !lowerName.endsWith(".js") && !lowerName.endsWith(".ts")) {
+      setFieldErrors({ file: `Unsupported file "${file.name}". Upload a .zip, .py, .js, or .ts file.` });
       setStatus({
         type: "danger",
-        message: `Unsupported file "${file.name}". Please upload a .zip archive, .py file, or .js file.`,
+        message: `Unsupported file "${file.name}". Please upload a .zip archive, .py, .js, or .ts file.`,
       });
       return;
     }
 
+    if (file.size > 10 * 1024 * 1024) {
+      setFieldErrors({ file: `File "${file.name}" exceeds the 10 MB size limit.` });
+      setStatus({
+        type: "danger",
+        message: `File "${file.name}" exceeds the 10 MB upload limit.`,
+      });
+      return;
+    }
+
+    setFieldErrors({});
     setSelectedFile(file);
     setStatus({
       type: "info",
-      message: `Selected "${file.name}" (${(file.size / 1024).toFixed(1)} KB). Click "Run AST Extraction" to process.`,
+      message: `Selected "${file.name}" (${(file.size / 1024).toFixed(1)} KB). Click "Run AST Extraction" to analyze.`,
+    });
+  }
+
+  function handleCancelImport() {
+    if (!isLoading) return;
+    requestId.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsLoading(false);
+    setProgressStage(null);
+    setEnrichProgress(null);
+    setStatus({
+      type: "info",
+      message: "Import cancelled. Your inputs and previous workspace data are intact.",
+    });
+  }
+
+  function handleLoadSample() {
+    setMode("code");
+    setCode(SAMPLE_FASTAPI_CODE);
+    setFieldErrors({});
+    setStatus({
+      type: "info",
+      message: "Loaded labeled Demo Sample (FastAPI Shop API). Click \"Run AST Extraction\" to inspect routes.",
     });
   }
 
   async function handleExtract(event) {
     event.preventDefault();
+    const nextErrors = {};
+
+    if (mode === "github") {
+      const trimmedUrl = githubUrl.trim();
+      if (!trimmedUrl) {
+        nextErrors.githubUrl = "Enter a public GitHub repository URL (e.g. https://github.com/owner/repo).";
+      } else {
+        try {
+          const parsedUrl = new URL(trimmedUrl);
+          if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+            nextErrors.githubUrl = "Repository URL must begin with https:// or http://.";
+          } else if (parsedUrl.username || parsedUrl.password || parsedUrl.search || parsedUrl.hash) {
+            nextErrors.githubUrl = "Use a clean public repository URL without credentials, query strings, or fragments.";
+          }
+        } catch {
+          nextErrors.githubUrl = "Enter a valid URL such as https://github.com/owner/fastapi-service.";
+        }
+      }
+      if (githubRef.trim() && /[\s~^:?*[\\]/.test(githubRef.trim())) {
+        nextErrors.githubRef = "Branch or tag cannot contain spaces or Git ref wildcards.";
+      }
+    } else if (mode === "file") {
+      if (!selectedFile) {
+        nextErrors.file = "Choose a .zip archive or .py / .js / .ts source file first.";
+      } else if (backendOnline !== true) {
+        nextErrors.file = "File and archive imports require the backend. Retry connection or use Direct Code Editor for limited local parsing.";
+      }
+    } else if (mode === "code" && !code.trim()) {
+      nextErrors.code = "Paste backend route code or load the labeled sample snippet first.";
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setStatus({ type: "danger", message: Object.values(nextErrors)[0] });
+      return;
+    }
+
+    setFieldErrors({});
     const request = ++requestId.current;
-    const origin = mode === "github" ? githubUrl.trim().replace(/\/$/, "").replace(/\.git$/, "") : mode === "file" ? `file:${selectedFile?.name || ""}` : "snippet";
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    const origin =
+      mode === "github"
+        ? githubUrl.trim().replace(/\/$/, "").replace(/\.git$/, "")
+        : mode === "file"
+          ? `file:${selectedFile?.name || ""}`
+          : "snippet";
     const projectId = project?.origin === origin ? project.projectId : crypto.randomUUID();
     setIsLoading(true);
+    setProgressStage("fetching");
     setStatus(null);
     setDiagnostics([]);
 
     try {
-      if (mode === "file" && !selectedFile) throw new Error("Select a file first.");
-      if (mode === "file" && backendOnline !== true) throw new Error("File and archive imports require the backend. Retry connection or paste a snippet for limited local analysis.");
       let extractedData = null;
 
-      // 1. If backend is online (or user submitted a GitHub URL requiring backend), call FastAPI bridge
       if (mode === "github") {
-        if (!githubUrl.trim()) {
-          throw new Error("Please enter a public GitHub repository URL.");
-        }
-        const repositoryUrl = new URL(githubUrl.trim());
-        if (repositoryUrl.username || repositoryUrl.password || repositoryUrl.search || repositoryUrl.hash) throw new Error("Use a public repository URL without credentials, query parameters or fragments.");
-        const res = await parseGithubRepo(githubUrl.trim(), githubRef.trim() || null, projectId);
+        const res = await parseGithubRepo(githubUrl.trim(), githubRef.trim() || null, projectId, controller.signal);
         if (!res.ok) {
+          if (res.aborted) return;
           throw new Error(res.error);
         }
         extractedData = res.result;
@@ -159,29 +250,32 @@ export default function ProjectUploader({
       if (extractedData || backendOnline === true) {
         if (!extractedData) {
           if (mode === "file" && selectedFile) {
-            const res = await uploadAndParseArchive(selectedFile, projectId);
+            const res = await uploadAndParseArchive(selectedFile, projectId, controller.signal);
             if (!res.ok) {
-              throw new Error(res.error);
-            }
-            extractedData = res.result;
-          } else if (code.trim()) {
-            const res = await parseCodeSnippet(code, "snippet.py", projectId);
-            if (!res.ok) {
+              if (res.aborted) return;
               throw new Error(res.error);
             }
             extractedData = res.result;
           } else {
-            throw new Error("Please select a file or enter code to extract.");
+            const res = await parseCodeSnippet(code, "snippet.py", projectId, controller.signal);
+            if (!res.ok) {
+              if (res.aborted) return;
+              throw new Error(res.error);
+            }
+            extractedData = res.result;
           }
         }
 
         let finalEndpoints = extractedData.endpoints || [];
         if (autoEnrich && finalEndpoints.length > 0) {
+          if (request !== requestId.current) return;
+          setProgressStage("enriching");
           setEnrichProgress({ completed: 0, total: finalEndpoints.length });
           const enrichRes = await bulkEnrichEndpoints({
             endpoints: finalEndpoints,
             enrichFn: enrichEndpointDocs,
             concurrency: 2,
+            signal: controller.signal,
             onProgress: ({ completed, total }) => setEnrichProgress({ completed, total }),
           });
           finalEndpoints = enrichRes.updatedEndpoints;
@@ -189,13 +283,23 @@ export default function ProjectUploader({
         }
 
         if (request !== requestId.current) return;
-        // Pass up for localStorage persistence
+        setProgressStage("finalizing");
+
+        const mergedDiagnostics = [
+          ...(extractedData.diagnostics || []),
+          ...(extractedData.warnings || []).map((warning) =>
+            typeof warning === "string" ? { severity: "warning", message: warning } : warning
+          ),
+        ];
+
         const saved = onParseSuccess?.({
-          origin, projectId, ref: githubRef.trim(),
+          origin,
+          projectId,
+          ref: githubRef.trim(),
           endpoints: finalEndpoints,
           openApiSpec: null,
           schemas: extractedData.schemas || {},
-          diagnostics: [...(extractedData.diagnostics || []), ...(extractedData.warnings || []).map(warning => typeof warning === "string" ? ({ severity: "warning", message: warning }) : warning)],
+          diagnostics: mergedDiagnostics,
           orphanedOverlayKeys: extractedData.orphaned_overlay_keys || [],
           metrics: {
             engine: "SpecCraft Multi-Framework Analyzer",
@@ -206,9 +310,10 @@ export default function ProjectUploader({
         });
 
         if (saved && !saved.ok) throw new Error(saved.error);
-        // Set state from backend response
+
         setEndpoints(finalEndpoints);
-        setDiagnostics(extractedData.diagnostics || []);
+        setSchemaCount(Object.keys(extractedData.schemas || {}).length);
+        setDiagnostics(mergedDiagnostics);
         setMetrics({
           filesScanned: extractedData.files_scanned,
           totalLoc: extractedData.total_loc,
@@ -224,7 +329,6 @@ export default function ProjectUploader({
         setStatus({ type: "success", message: okMsg });
         toast.success(okMsg);
       } else {
-        // 2. Client-side fallback if backend is offline
         const localRes = parseRouteCode(code);
         if (localRes.error) {
           throw new Error(localRes.error);
@@ -232,20 +336,42 @@ export default function ProjectUploader({
 
         let finalEndpoints = localRes.endpoints;
         if (autoEnrich && finalEndpoints.length > 0) {
+          setProgressStage("enriching");
           const enrichRes = await bulkEnrichEndpoints({
             endpoints: finalEndpoints,
             concurrency: 2,
+            signal: controller.signal,
           });
           finalEndpoints = enrichRes.updatedEndpoints;
         }
 
         if (request !== requestId.current) return;
-        const saved = onParseSuccess?.({ ...localRes, endpoints: finalEndpoints, origin, projectId,
-          metrics: { engine: "Client-side Regex Fallback", filesScanned: 1, totalLoc: code.split("\n").length, durationMs: localRes.parseTimeMs },
-          diagnostics: [{ severity: "warning", message: "Limited local regex analysis; schemas and unsupported constructs may be missing." }],
+        const fallbackDiagnostics = [
+          {
+            severity: "warning",
+            code: "LOCAL_REGEX_FALLBACK",
+            message: "Limited local regex analysis; schemas and unsupported constructs may be missing.",
+          },
+        ];
+
+        const saved = onParseSuccess?.({
+          ...localRes,
+          endpoints: finalEndpoints,
+          origin,
+          projectId,
+          metrics: {
+            engine: "Client-side Regex Fallback",
+            filesScanned: 1,
+            totalLoc: code.split("\n").length,
+            durationMs: localRes.parseTimeMs,
+          },
+          diagnostics: fallbackDiagnostics,
         });
         if (saved && !saved.ok) throw new Error(saved.error);
+
         setEndpoints(finalEndpoints);
+        setSchemaCount(0);
+        setDiagnostics(fallbackDiagnostics);
         setMetrics({
           filesScanned: 1,
           totalLoc: code.split("\n").length,
@@ -253,10 +379,9 @@ export default function ProjectUploader({
           engine: "Client-side Regex Fallback",
         });
 
-
         setStatus({
           type: "warning",
-          message: `Backend API offline. Extracted ${finalEndpoints.length} route(s) via client fallback in ${localRes.parseTimeMs} ms.`,
+          message: `Backend API offline. Extracted ${finalEndpoints.length} route(s) via limited client fallback in ${localRes.parseTimeMs} ms.`,
         });
       }
     } catch (err) {
@@ -266,7 +391,10 @@ export default function ProjectUploader({
         message: err.message || "Failed to extract routes.",
       });
     } finally {
-      if (request === requestId.current) setIsLoading(false);
+      if (request === requestId.current) {
+        setIsLoading(false);
+        setProgressStage(null);
+      }
     }
   }
 
@@ -277,11 +405,11 @@ export default function ProjectUploader({
         <div>
           <h1 className="sc-page-title">Import API Project</h1>
           <p className="sc-page-subtitle">
-            Connect a GitHub repository or upload FastAPI, Flask, or Express code to generate OpenAPI docs and breaking-change checks in under 1 second.
+            Import a public GitHub repository, upload a project archive, or paste FastAPI, Flask, or Express.js routes to extract your API contract.
           </p>
         </div>
 
-        <div className="d-flex align-items-center">
+        <div className="d-flex align-items-center gap-2 flex-wrap">
           {backendOnline === true && (
             <span className="sc-status-pill sc-status-online">
               <span aria-hidden="true">●</span>
@@ -312,8 +440,8 @@ export default function ProjectUploader({
 
       {/* Main Workspace Card */}
       <div className="sc-card p-4">
-        {/* Segmented Mode Control */}
-        <div className="mb-4">
+        {/* Segmented Mode Control + Labeled Sample Trigger */}
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
           <div className="sc-segmented" role="tablist" aria-label="Import source">
             <button
               type="button"
@@ -322,6 +450,7 @@ export default function ProjectUploader({
               className={`sc-segmented-btn ${mode === "github" ? "active" : ""}`}
               onClick={() => {
                 setMode("github");
+                setFieldErrors({});
                 setStatus(null);
               }}
             >
@@ -335,6 +464,7 @@ export default function ProjectUploader({
               className={`sc-segmented-btn ${mode === "file" ? "active" : ""}`}
               onClick={() => {
                 setMode("file");
+                setFieldErrors({});
                 setStatus(null);
               }}
             >
@@ -348,6 +478,7 @@ export default function ProjectUploader({
               className={`sc-segmented-btn ${mode === "code" ? "active" : ""}`}
               onClick={() => {
                 setMode("code");
+                setFieldErrors({});
                 setStatus(null);
               }}
             >
@@ -355,7 +486,26 @@ export default function ProjectUploader({
               <span>Direct Code Editor</span>
             </button>
           </div>
+
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary"
+            onClick={handleLoadSample}
+            title="Load illustrative FastAPI Shop API sample"
+          >
+            <FlaskConical size={13} aria-hidden="true" />
+            <span>Load Sample (Demo)</span>
+          </button>
         </div>
+
+        {(hasActiveDraftOrSpec || endpoints.length > 0) && (
+          <div className="alert alert-secondary py-2 px-3 small mb-3 d-flex align-items-center gap-2">
+            <Info size={14} className="flex-shrink-0 text-primary" aria-hidden="true" />
+            <span>
+              An active project is loaded. Re-importing the same source preserves your specification as stale for review; importing a new source asks before replacing.
+            </span>
+          </div>
+        )}
 
         <form onSubmit={handleExtract} noValidate>
           {/* GitHub Repo URL Mode */}
@@ -369,11 +519,19 @@ export default function ProjectUploader({
                   <input
                     id="github-repo-input"
                     type="url"
-                    className="form-control font-monospace"
+                    className={`form-control font-monospace ${fieldErrors.githubUrl ? "is-invalid" : ""}`}
                     placeholder="https://github.com/owner/fastapi-service"
                     value={githubUrl}
-                    onChange={(e) => setGithubUrl(e.target.value)}
+                    onChange={(e) => {
+                      setGithubUrl(e.target.value);
+                      if (fieldErrors.githubUrl) setFieldErrors((p) => ({ ...p, githubUrl: undefined }));
+                    }}
+                    aria-invalid={Boolean(fieldErrors.githubUrl)}
+                    aria-describedby="github-repo-help"
                   />
+                  {fieldErrors.githubUrl && (
+                    <div className="invalid-feedback d-block">{fieldErrors.githubUrl}</div>
+                  )}
                 </div>
                 <div className="col-12 col-md-4">
                   <label htmlFor="github-ref-input" className="form-label">
@@ -382,15 +540,22 @@ export default function ProjectUploader({
                   <input
                     id="github-ref-input"
                     type="text"
-                    className="form-control font-monospace"
+                    className={`form-control font-monospace ${fieldErrors.githubRef ? "is-invalid" : ""}`}
                     placeholder="main"
                     value={githubRef}
-                    onChange={(e) => setGithubRef(e.target.value)}
+                    onChange={(e) => {
+                      setGithubRef(e.target.value);
+                      if (fieldErrors.githubRef) setFieldErrors((p) => ({ ...p, githubRef: undefined }));
+                    }}
+                    aria-invalid={Boolean(fieldErrors.githubRef)}
                   />
+                  {fieldErrors.githubRef && (
+                    <div className="invalid-feedback d-block">{fieldErrors.githubRef}</div>
+                  )}
                 </div>
               </div>
-              <div className="form-text small mt-2">
-                Analyzes FastAPI, Flask, and Express.js repositories statically without executing your code (up to 10 MB).
+              <div id="github-repo-help" className="form-text small mt-2">
+                Supported frameworks: <strong>FastAPI</strong>, <strong>Flask</strong>, and <strong>Express.js</strong>. Analyzed statically without executing code (up to 10 MB). Leave Branch / Tag blank for the repository default branch.
               </div>
             </div>
           )}
@@ -412,11 +577,15 @@ export default function ProjectUploader({
                   className="form-control mb-2 mx-auto"
                   style={{ maxWidth: "460px" }}
                   onChange={handleFileSelected}
+                  aria-invalid={Boolean(fieldErrors.file)}
                 />
                 <div className="small text-muted">
-                  Drop a project <code>.zip</code> or single route file (max 10 MB). Analyzed statically &mdash; your code is never executed.
+                  Supported: <code>.zip</code> project archive or single <code>.py</code> / <code>.js</code> / <code>.ts</code> file (max 10 MB). Analyzed statically &mdash; never executed.
                 </div>
-                {selectedFile && (
+                {fieldErrors.file && (
+                  <div className="mt-2 small text-danger fw-semibold">{fieldErrors.file}</div>
+                )}
+                {selectedFile && !fieldErrors.file && (
                   <div className="mt-2 small fw-semibold text-success d-inline-flex align-items-center gap-1">
                     <CheckCircle2 size={14} aria-hidden="true" />
                     <span>
@@ -431,14 +600,24 @@ export default function ProjectUploader({
           {/* Code Editor Mode */}
           {mode === "code" && (
             <div className="mb-3">
-              <div className="d-flex justify-content-between align-items-center mb-2">
-                <label htmlFor="route-code-input" className="form-label mb-0">
-                  Route Code Snippet (Python / Node.js)
-                </label>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div className="d-flex align-items-center gap-2">
+                  <label htmlFor="route-code-input" className="form-label mb-0">
+                    Route Code Snippet (FastAPI / Flask / Express.js)
+                  </label>
+                  {code === SAMPLE_FASTAPI_CODE && (
+                    <span className="badge bg-info-subtle text-info border border-info-subtle" style={{ fontSize: "10.5px" }}>
+                      Demo Sample
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   className="btn btn-sm btn-outline-secondary"
-                  onClick={() => setCode(SAMPLE_FASTAPI_CODE)}
+                  onClick={() => {
+                    setCode(SAMPLE_FASTAPI_CODE);
+                    setFieldErrors({});
+                  }}
                 >
                   <RotateCcw size={12} aria-hidden="true" />
                   <span>Reset Sample</span>
@@ -446,17 +625,24 @@ export default function ProjectUploader({
               </div>
               <textarea
                 id="route-code-input"
-                className="form-control font-monospace sc-code-surface"
+                className={`form-control font-monospace sc-code-surface ${fieldErrors.code ? "is-invalid" : ""}`}
                 rows={11}
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => {
+                  setCode(e.target.value);
+                  if (fieldErrors.code) setFieldErrors((p) => ({ ...p, code: undefined }));
+                }}
                 placeholder="from fastapi import FastAPI..."
                 spellCheck={false}
+                aria-invalid={Boolean(fieldErrors.code)}
               />
+              {fieldErrors.code && (
+                <div className="invalid-feedback d-block">{fieldErrors.code}</div>
+              )}
             </div>
           )}
 
-          {/* Action Bar + Auto-Enrich Toggle */}
+          {/* Action Bar + Optional AI Enrichment */}
           <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4 pt-3 border-top">
             <div className="form-check form-switch mb-0 d-flex align-items-center gap-2">
               <input
@@ -469,36 +655,67 @@ export default function ProjectUploader({
               />
               <label
                 htmlFor="auto-enrich-toggle"
-                className="form-check-label small fw-medium text-secondary d-inline-flex align-items-center gap-1"
+                className="form-check-label small fw-medium text-secondary d-inline-flex align-items-center gap-1 flex-wrap"
               >
                 <Sparkles size={13} className="text-primary" aria-hidden="true" />
-                <span>Auto-Enrich Docs with AI after extraction</span>
+                <span>Auto-Enrich Docs with AI after extraction (Optional)</span>
                 <span className="badge bg-secondary border ms-1" style={{ fontSize: "10px" }}>
                   AI-drafted (Review)
                 </span>
               </label>
             </div>
 
-            <button
-              type="submit"
-              className="btn btn-primary px-4 py-2 fw-semibold"
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
-              ) : (
-                <Play size={14} aria-hidden="true" />
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              {isLoading && (
+                <button
+                  type="button"
+                  className="btn btn-outline-danger px-3 py-2"
+                  onClick={handleCancelImport}
+                >
+                  <X size={14} aria-hidden="true" />
+                  <span>Cancel</span>
+                </button>
               )}
-              <span>
-                {enrichProgress
-                  ? `AI Drafting (${enrichProgress.completed}/${enrichProgress.total})...`
-                  : isLoading
-                  ? "Running AST Analysis..."
-                  : "Run AST Extraction"}
-              </span>
-            </button>
+
+              <button
+                type="submit"
+                className="btn btn-primary px-4 py-2 fw-semibold"
+                disabled={isLoading}
+              >
+                {isLoading ? (
+                  <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true" />
+                ) : (
+                  <Play size={14} aria-hidden="true" />
+                )}
+                <span>
+                  {enrichProgress
+                    ? `AI Drafting (${enrichProgress.completed}/${enrichProgress.total})...`
+                    : isLoading
+                      ? "Running AST Extraction..."
+                      : "Run AST Extraction"}
+                </span>
+              </button>
+            </div>
           </div>
         </form>
+
+        {/* Genuine Observable Progress Indicator */}
+        {isLoading && progressStage && (
+          <div className="sc-import-progress mt-3" role="status" aria-live="polite">
+            <span className={`sc-progress-step ${progressStage === "fetching" ? "active" : "done"}`}>
+              <span className="spinner-border spinner-border-sm" style={{ width: "11px", height: "11px", borderWidth: "1.5px" }} aria-hidden="true" />
+              <span>{mode === "github" ? "Fetching & parsing repository" : mode === "file" ? "Uploading & parsing archive" : "Parsing route source"}</span>
+            </span>
+            {autoEnrich && (
+              <>
+                <span className="text-muted" aria-hidden="true">→</span>
+                <span className={`sc-progress-step ${progressStage === "enriching" ? "active" : progressStage === "finalizing" ? "done" : ""}`}>
+                  <span>{enrichProgress ? `AI enrichment (${enrichProgress.completed}/${enrichProgress.total})` : "Optional AI enrichment"}</span>
+                </span>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Status Alerts */}
         {status && (
@@ -525,8 +742,8 @@ export default function ProjectUploader({
             </div>
             <div className="col-6 col-md-3">
               <div className="sc-metric-card text-center">
-                <div className="sc-metric-label justify-content-center">Total LOC</div>
-                <div className="sc-metric-value">{metrics.totalLoc}</div>
+                <div className="sc-metric-label justify-content-center">Schemas</div>
+                <div className="sc-metric-value">{schemaCount}</div>
               </div>
             </div>
             <div className="col-6 col-md-3">
@@ -546,7 +763,7 @@ export default function ProjectUploader({
           </div>
         )}
 
-        {/* Diagnostics Warnings */}
+        {/* Diagnostics & Warnings */}
         {diagnostics.length > 0 && (
           <div className="mt-4">
             <h2 className="h6 fw-bold text-warning mb-2 d-flex align-items-center gap-2">
@@ -556,11 +773,13 @@ export default function ProjectUploader({
             <div className="list-group">
               {diagnostics.map((diag, idx) => (
                 <div key={idx} className="list-group-item list-group-item-warning">
-                  <div className="d-flex w-100 justify-content-between align-items-center">
-                    <strong className="badge bg-warning font-monospace">{diag.code}</strong>
-                    <small className="text-muted sc-tabular-nums">Line {diag.line || "N/A"}</small>
+                  <div className="d-flex w-100 justify-content-between align-items-center flex-wrap gap-1">
+                    <strong className="badge bg-warning font-monospace">{diag.code || "DIAGNOSTIC"}</strong>
+                    <small className="text-muted sc-tabular-nums text-break">
+                      {diag.file ? `${diag.file}:` : ""}Line {diag.line || "N/A"}
+                    </small>
                   </div>
-                  <p className="mb-1 mt-1 small">{diag.message}</p>
+                  <p className="mb-1 mt-1 small text-break">{diag.message}</p>
                   {diag.hint && (
                     <small className="text-secondary d-block">Hint: {diag.hint}</small>
                   )}
@@ -570,37 +789,49 @@ export default function ProjectUploader({
           </div>
         )}
 
-        {/* Discovered Routes Preview */}
+        {/* Discovered Routes Preview + Primary Explorer CTA */}
         {endpoints.length > 0 && (
           <section className="mt-4" aria-label="Extracted API routes">
-            <div className="d-flex justify-content-between align-items-center mb-2">
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
               <h2 className="h6 fw-bold mb-0 sc-tabular-nums">
                 Discovered Routes ({endpoints.length})
               </h2>
-              <span className="badge bg-success-subtle text-success border border-success-subtle py-1 px-2">
-                Ready for Review
-              </span>
+              <div className="d-flex align-items-center gap-2">
+                <span className="badge bg-success-subtle text-success border border-success-subtle py-1 px-2">
+                  Ready for Review
+                </span>
+                {onNavigate && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={() => onNavigate("analysis")}
+                  >
+                    <span>Open API Explorer</span>
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </div>
             <ul className="list-group">
               {endpoints.map((ep, idx) => (
                 <li
                   key={`${ep.method}-${ep.path}-${idx}`}
-                  className="list-group-item d-flex align-items-center justify-content-between gap-2 font-monospace route-row"
+                  className="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2 font-monospace route-row"
                 >
-                  <div className="d-flex align-items-center gap-2 min-width-0">
-                    <span className={`badge ${getMethodBadgeClass(ep.method)}`}>
+                  <div className="d-flex align-items-center gap-2 min-width-0" style={{ maxWidth: "100%" }}>
+                    <span className={`badge flex-shrink-0 ${getMethodBadgeClass(ep.method)}`}>
                       {(ep.method || "").toUpperCase()}
                     </span>
                     <span className="fw-semibold text-break small">{ep.path}</span>
                   </div>
-                  <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                  <div className="d-flex flex-wrap align-items-center gap-2 min-width-0" style={{ maxWidth: "100%" }}>
                     {ep._aiDrafted && (
                       <span className="badge bg-info-subtle text-info border border-info-subtle small">
                         AI-drafted (Review)
                       </span>
                     )}
                     {ep.operation_id && (
-                      <span className="badge bg-secondary border font-monospace small text-truncate" style={{ maxWidth: "220px" }}>
+                      <span className="badge bg-secondary border font-monospace small text-truncate" style={{ maxWidth: "200px" }}>
                         {ep.operation_id}
                       </span>
                     )}
@@ -612,7 +843,7 @@ export default function ProjectUploader({
         )}
       </div>
 
-      {/* Sleek 1-Line 3-Step AI Capability Strip */}
+      {/* Sleek 1-Line 3-Step Workflow Strip */}
       <div className="sc-ai-strip" aria-label="SpecCraft AI Workflow">
         <span className="sc-ai-strip-step">
           <span className="sc-ai-strip-num" aria-hidden="true">1</span>
@@ -621,12 +852,12 @@ export default function ProjectUploader({
         <ArrowRight size={13} className="text-muted d-none d-sm-inline" aria-hidden="true" />
         <span className="sc-ai-strip-step">
           <span className="sc-ai-strip-num" aria-hidden="true">2</span>
-          <span>AI Doc &amp; Schema Enrichment</span>
+          <span>API Explorer &amp; Specification</span>
         </span>
         <ArrowRight size={13} className="text-muted d-none d-sm-inline" aria-hidden="true" />
         <span className="sc-ai-strip-step">
           <span className="sc-ai-strip-num" aria-hidden="true">3</span>
-          <span>AI Breaking-Change Review Cards</span>
+          <span>Change Review &amp; Export</span>
         </span>
       </div>
     </div>
