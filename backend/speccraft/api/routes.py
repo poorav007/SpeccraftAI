@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import yaml
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 from urllib.parse import urlparse
 
@@ -35,14 +36,38 @@ from speccraft.utils.path_safety import FileTooLargeError, PathSecurityError
 api_router = APIRouter()
 
 
+class ParseSpecificationRequest(BaseModel):
+    text: str
+    format: Literal["json", "yaml"] = "json"
+
+
+@api_router.post("/spec/parse")
+async def parse_specification(payload: ParseSpecificationRequest) -> Dict[str, Any]:
+    """Parse editor text without regenerating or losing authored fields."""
+    try:
+        document = json.loads(payload.text) if payload.format == "json" else yaml.safe_load(payload.text)
+        if not isinstance(document, dict):
+            raise ValueError("Specification must be an object.")
+        # Require JSON-compatible YAML, rejecting dates, non-string keys and cycles.
+        encoded = json.dumps(document, allow_nan=False)
+        if json.loads(encoded) != document:
+            raise ValueError("YAML must use JSON-compatible string mapping keys.")
+        report = OpenAPISchemaValidator().validate(document).model_dump()
+        return {"spec": document if report["is_valid"] else None, "report": report}
+    except Exception:
+        raise HTTPException(status_code=422, detail="Invalid specification. Check syntax, structure and JSON-compatible YAML values.")
+
+
 class CodeParseRequest(BaseModel):
     """Payload for direct code snippet extraction."""
+    project_id: Optional[str] = None
     code: str = Field(..., description="Raw Python/FastAPI route code")
     filename: str = Field(default="main.py", description="Virtual file name for AST parsing")
 
 
 class GitHubParseRequest(BaseModel):
     """Payload for fetching and parsing a public GitHub repository."""
+    project_id: Optional[str] = None
     repo_url: str = Field(..., description="Public GitHub repo URL, e.g. https://github.com/owner/repo")
     ref: Optional[str] = Field(default=None, description="Optional branch, tag, or commit ref")
 
@@ -157,6 +182,7 @@ class ExportSDKRequest(BaseModel):
 
 
 class OverlayUpsertRequest(BaseModel):
+    project_id: Optional[str] = None
     """Request payload for saving non-destructive endpoint documentation."""
     method: str = Field(..., description="HTTP method (used in METHOD /path key)")
     path: str = Field(..., description="Endpoint path template (used in METHOD /path key)")
@@ -226,6 +252,7 @@ async def parse_codebase(
     file: Optional[UploadFile] = File(None),
     code: Optional[str] = Form(None),
     filename: Optional[str] = Form("main.py"),
+    project_id: Optional[str] = Form(None),
 ) -> Dict[str, Any]:
     """Statically parse uploaded code or archive and return normalized routes and diagnostics.
 
@@ -277,7 +304,7 @@ async def parse_codebase(
                 detail=f"Archive rejected (Security Guard): {d.message}",
             )
 
-    result = get_overlay_store().apply_to_extraction_result(result)
+    result = get_overlay_store(project_id).apply_to_extraction_result(result)
     return result.model_dump()
 
 
@@ -290,7 +317,7 @@ async def parse_code_json(payload: CodeParseRequest) -> Dict[str, Any]:
     """Extract routes from a JSON body containing code string."""
     extractor = RouteExtractor()
     result = extractor.extract_from_code_string(payload.code, filename=payload.filename)
-    result = get_overlay_store().apply_to_extraction_result(result)
+    result = get_overlay_store(payload.project_id).apply_to_extraction_result(result)
     return result.model_dump()
 
 
@@ -345,7 +372,7 @@ async def parse_github_repo(payload: GitHubParseRequest) -> Dict[str, Any]:
         if d.code.value == "SC-E002":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=d.message)
 
-    result = get_overlay_store().apply_to_extraction_result(result)
+    result = get_overlay_store(payload.project_id).apply_to_extraction_result(result)
     return result.model_dump()
 
 
@@ -597,9 +624,9 @@ async def export_handoff_html(payload: ExportSpecRequest) -> Response:
     summary="Read Saved Non-Destructive Documentation Overlay",
     response_model=Dict[str, Any],
 )
-async def get_overlay() -> Dict[str, Any]:
+async def get_overlay(project_id: Optional[str] = None) -> Dict[str, Any]:
     """Return all saved entries from speccraft.overlay.json."""
-    return get_overlay_store().load().model_dump()
+    return get_overlay_store(project_id).load().model_dump()
 
 
 @api_router.put(
@@ -617,7 +644,7 @@ async def upsert_overlay_entry(payload: OverlayUpsertRequest) -> Dict[str, Any]:
         tags=payload.tags,
         source=source_val,
     )
-    doc = get_overlay_store().upsert_entry(payload.method, payload.path, entry)
+    doc = get_overlay_store(payload.project_id).upsert_entry(payload.method, payload.path, entry)
     return {
         "key": make_overlay_key(payload.method, payload.path),
         "overlay": doc.model_dump(),
@@ -629,9 +656,9 @@ async def upsert_overlay_entry(payload: OverlayUpsertRequest) -> Dict[str, Any]:
     summary="Remove an Orphaned or Stale Overlay Entry",
     response_model=Dict[str, Any],
 )
-async def delete_overlay_entry(key: str) -> Dict[str, Any]:
+async def delete_overlay_entry(key: str, project_id: Optional[str] = None) -> Dict[str, Any]:
     """Delete an overlay entry by canonical key (`METHOD /path`)."""
-    doc = get_overlay_store().delete_entry(key)
+    doc = get_overlay_store(project_id).delete_entry(key)
     return {"deleted_key": key, "overlay": doc.model_dump()}
 
 

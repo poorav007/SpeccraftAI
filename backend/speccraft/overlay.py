@@ -8,6 +8,7 @@ AST code facts (path, method, parameter models) remain strictly protected.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -165,7 +166,11 @@ class OverlayStore:
         return result
 
 
-def get_overlay_store() -> OverlayStore:
+def get_overlay_store(project_id: Optional[str] = None) -> OverlayStore:
     """Factory returning an OverlayStore configured from SPECCRAFT_OVERLAY_PATH or cwd."""
-    return OverlayStore()
+    store = OverlayStore()
+    if project_id:
+        scope = hashlib.sha256(project_id.encode("utf-8")).hexdigest()
+        store.overlay_path = store.overlay_path.with_name(f"{store.overlay_path.stem}.{scope}.json")
+    return store
 

@@ -1,0 +1,78 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { synchronizeSpecification } from "../src/utils/specSynchronization.js";
+import { applyDraft, applyImport } from "../src/utils/projectState.js";
+import { createDefaultState, loadState, saveState, STORAGE_KEY, getStorageWarning } from "../src/utils/localStorage.js";
+
+describe("project reliability", () => {
+  beforeEach(() => {
+    const values = new Map();
+    vi.stubGlobal("localStorage", {
+      getItem: key => values.get(key) || null,
+      setItem: (key, value) => values.set(key, value),
+    });
+  });
+  const spec = { openapi: "3.0.3", info: { title: "Authored", version: "1" }, paths: {}, "x-owner": "team" };
+  const source = { origin: "https://github.com/example/a", endpoints: [{ method: "GET", path: "/a" }], schemas: { Item: { type: "object" } }, diagnostics: [{ message: "Skipped file", severity: "warning" }] };
+
+  it("restores drafts, schemas and diagnostics without losing the last valid document", () => {
+    let state = applyImport(createDefaultState(), source, "rev1");
+    state = applyDraft(state, { text: JSON.stringify(spec), format: "json", status: "valid" }, spec);
+    state = applyDraft(state, { text: "{broken", format: "json", status: "invalid" });
+    expect(saveState(state).ok).toBe(true);
+    const restored = loadState();
+    expect(restored.draft.text).toBe("{broken");
+    expect(restored.specs["parsed-preview"]).toEqual(spec);
+    expect(restored.parseMetadata.schemas).toEqual(source.schemas);
+    expect(restored.parseMetadata.diagnostics).toEqual(source.diagnostics);
+  });
+
+  it("retains authored content on same-origin re-import but isolates a replacement project", () => {
+    let state = applyImport(createDefaultState(), source, "rev1");
+    state.project.specSourceRevision = "rev1";
+    state = applyDraft(state, { text: JSON.stringify(spec), format: "json", status: "valid" }, spec);
+    state.diff = { report: { changes: ["old"] } };
+    const updated = applyImport(state, { ...source, endpoints: [] }, "rev2");
+    expect(updated.specs["parsed-preview"]).toEqual(spec);
+    expect(updated.project.specSourceRevision).toBe("rev1");
+    expect(updated.project.sourceRevision).toBe("rev2");
+    expect(updated.diff).toBeNull();
+    const replacement = applyImport(updated, { origin: "https://github.com/example/b" }, "rev3");
+    expect(replacement.specs).toEqual({});
+    expect(replacement.draft).toBeNull();
+    expect(replacement.parseMetadata.schemas).toEqual({});
+    expect(replacement.project.projectId).toBe("rev3");
+  });
+
+  it("migrates legacy YAML into a pending draft without treating text as a valid document", () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ schemaVersion: 1, specs: { "parsed-preview": "openapi: 3.0.3" } }));
+    const migrated = loadState();
+    expect(migrated.schemaVersion).toBe(2);
+    expect(migrated.draft).toEqual({ text: "openapi: 3.0.3", format: "yaml", status: "pending" });
+    expect(migrated.specs["parsed-preview"]).toBeUndefined();
+  });
+
+  it("leaves corrupt storage intact and exposes recovery guidance", () => {
+    localStorage.setItem(STORAGE_KEY, "{bad");
+    loadState();
+    expect(getStorageWarning()).toContain("left intact");
+    expect(localStorage.getItem(STORAGE_KEY)).toBe("{bad");
+  });
+});
+
+describe("deliberate source synchronization", () => {
+  it("updates contracts while retaining authored descriptions and extensions", () => {
+    const previous = { info: { title: "Human" }, paths: { "/a": { get: { operationId: "read", description: "Keep", "x-owner": "team", responses: { "200": { description: "Human response" } } } } } };
+    const generated = { info: { title: "Generated" }, paths: { "/a": { get: { operationId: "read", responses: { "200": { description: "Generated", content: {} } } } } } };
+    const result = synchronizeSpecification(previous, generated);
+    expect(result.info.title).toBe("Human");
+    expect(result.paths["/a"].get.description).toBe("Keep");
+    expect(result.paths["/a"].get.responses["200"].content).toEqual({});
+    expect(result.paths["/a"].get.responses["200"].description).toBe("Human response");
+    expect(result.paths["/a"].get["x-owner"]).toBe("team");
+  });
+  it("rejects ambiguous identities and documented array changes", () => {
+    const previous = { paths: { "/a": { get: { operationId: "old" } } } };
+    expect(() => synchronizeSpecification(previous, { paths: { "/a": { get: { operationId: "new" } } } })).toThrow("Ambiguous");
+    expect(() => synchronizeSpecification({ paths: { "/a": { get: { parameters: [{ name: "a", description: "Human" }] } } } }, { paths: { "/a": { get: { parameters: [{ name: "b" }] } } } })).toThrow("array");
+  });
+});

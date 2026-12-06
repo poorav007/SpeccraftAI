@@ -191,12 +191,12 @@ export async function checkBackendHealth({
  * @param {string} [filename='main.py'] - Virtual filename.
  * @returns {Promise<{ ok: boolean, result?: object, error?: string }>}
  */
-export async function parseCodeSnippet(code, filename = "main.py") {
+export async function parseCodeSnippet(code, filename = "main.py", projectId = null) {
   try {
     const res = await fetchWithTimeout(`${API_BASE_URL}/parse/json`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code, filename }),
+      body: JSON.stringify({ code, filename, ...(projectId ? { project_id: projectId } : {}) }),
     });
 
     const body = await res.json();
@@ -215,10 +215,11 @@ export async function parseCodeSnippet(code, filename = "main.py") {
  * @param {File} file - Browser File object.
  * @returns {Promise<{ ok: boolean, result?: object, error?: string }>}
  */
-export async function uploadAndParseArchive(file) {
+export async function uploadAndParseArchive(file, projectId = null) {
   try {
     const formData = new FormData();
     formData.append("file", file, file.name);
+    if (projectId) formData.append("project_id", projectId);
 
     const res = await fetchWithTimeout(`${API_BASE_URL}/parse`, {
       method: "POST",
@@ -280,6 +281,20 @@ export async function validateOpenApiSpec(spec) {
     return { ok: true, report: body };
   } catch (err) {
     return { ok: false, error: err.message || "Failed to connect to validation service." };
+  }
+}
+
+export async function parseSpecification(text, format) {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE_URL}/spec/parse`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, format }),
+    });
+    const body = await res.json();
+    return res.ok ? { ok: true, ...body } : { ok: false, error: body.detail || "Invalid specification." };
+  } catch {
+    return { ok: false, error: "Validation service unavailable. Draft retained; retry when connected." };
   }
 }
 
@@ -460,7 +475,7 @@ export async function summarizeSpecDiff(diffReport, { signal } = {}) {
 /**
  * Persists a route documentation override in speccraft.overlay.json via backend.
  */
-export async function saveOverlayEntry(endpoint, source = "human") {
+export async function saveOverlayEntry(endpoint, source = "human", projectId = null) {
   try {
     const res = await fetchWithTimeout(`${API_BASE_URL}/overlay/entry`, {
       method: "PUT",
@@ -473,6 +488,7 @@ export async function saveOverlayEntry(endpoint, source = "human") {
         description: endpoint?.description ?? null,
         tags: endpoint?.tags ?? null,
         source,
+        ...(projectId ? { project_id: projectId } : {}),
       }),
     });
     const body = await res.json();
@@ -488,10 +504,10 @@ export async function saveOverlayEntry(endpoint, source = "human") {
 /**
  * Deletes an orphaned overlay entry by canonical key (`METHOD /path`).
  */
-export async function deleteOverlayEntry(key) {
+export async function deleteOverlayEntry(key, projectId = null) {
   try {
     const res = await fetchWithTimeout(
-      `${API_BASE_URL}/overlay/entry?key=${encodeURIComponent(key)}`,
+      `${API_BASE_URL}/overlay/entry?key=${encodeURIComponent(key)}${projectId ? `&project_id=${encodeURIComponent(projectId)}` : ""}`,
       { method: "DELETE" }
     );
     const body = await res.json();
@@ -535,12 +551,12 @@ export async function exportHandoffHtml(
 /**
  * Fetches & parses a public GitHub repository URL via backend /api/parse/github.
  */
-export async function parseGithubRepo(repoUrl, ref = null) {
+export async function parseGithubRepo(repoUrl, ref = null, projectId = null) {
   try {
     const res = await fetchWithTimeout(`${API_BASE_URL}/parse/github`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo_url: repoUrl, ref: ref || null }),
+      body: JSON.stringify({ repo_url: repoUrl, ref: ref || null, ...(projectId ? { project_id: projectId } : {}) }),
     }, 45000);
     const body = await res.json();
     if (!res.ok) {

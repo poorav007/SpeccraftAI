@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -53,10 +53,13 @@ def get_item(item_id: int):
 
 export default function ProjectUploader({
   initialEndpoints = [],
+  project,
   backendOnline: controlledBackendOnline,
   onBackendConfirmedOnline,
   onParseSuccess,
 }) {
+  const requestId = useRef(0);
+  useEffect(() => () => { requestId.current += 1; }, []);
   const [mode, setMode] = useState("github"); // 'github', 'file', or 'code'
   const [githubUrl, setGithubUrl] = useState("");
   const [githubRef, setGithubRef] = useState("");
@@ -123,11 +126,16 @@ export default function ProjectUploader({
 
   async function handleExtract(event) {
     event.preventDefault();
+    const request = ++requestId.current;
+    const origin = mode === "github" ? githubUrl.trim().replace(/\/$/, "").replace(/\.git$/, "") : mode === "file" ? `file:${selectedFile?.name || ""}` : "snippet";
+    const projectId = project?.origin === origin ? project.projectId : crypto.randomUUID();
     setIsLoading(true);
     setStatus(null);
     setDiagnostics([]);
 
     try {
+      if (mode === "file" && !selectedFile) throw new Error("Select a file first.");
+      if (mode === "file" && backendOnline !== true) throw new Error("File and archive imports require the backend. Retry connection or paste a snippet for limited local analysis.");
       let extractedData = null;
 
       // 1. If backend is online (or user submitted a GitHub URL requiring backend), call FastAPI bridge
@@ -135,7 +143,9 @@ export default function ProjectUploader({
         if (!githubUrl.trim()) {
           throw new Error("Please enter a public GitHub repository URL.");
         }
-        const res = await parseGithubRepo(githubUrl.trim(), githubRef.trim() || null);
+        const repositoryUrl = new URL(githubUrl.trim());
+        if (repositoryUrl.username || repositoryUrl.password || repositoryUrl.search || repositoryUrl.hash) throw new Error("Use a public repository URL without credentials, query parameters or fragments.");
+        const res = await parseGithubRepo(githubUrl.trim(), githubRef.trim() || null, projectId);
         if (!res.ok) {
           throw new Error(res.error);
         }
@@ -149,13 +159,13 @@ export default function ProjectUploader({
       if (extractedData || backendOnline === true) {
         if (!extractedData) {
           if (mode === "file" && selectedFile) {
-            const res = await uploadAndParseArchive(selectedFile);
+            const res = await uploadAndParseArchive(selectedFile, projectId);
             if (!res.ok) {
               throw new Error(res.error);
             }
             extractedData = res.result;
           } else if (code.trim()) {
-            const res = await parseCodeSnippet(code, "snippet.py");
+            const res = await parseCodeSnippet(code, "snippet.py", projectId);
             if (!res.ok) {
               throw new Error(res.error);
             }
@@ -178,6 +188,24 @@ export default function ProjectUploader({
           setEnrichProgress(null);
         }
 
+        if (request !== requestId.current) return;
+        // Pass up for localStorage persistence
+        const saved = onParseSuccess?.({
+          origin, projectId, ref: githubRef.trim(),
+          endpoints: finalEndpoints,
+          openApiSpec: null,
+          schemas: extractedData.schemas || {},
+          diagnostics: [...(extractedData.diagnostics || []), ...(extractedData.warnings || []).map(warning => typeof warning === "string" ? ({ severity: "warning", message: warning }) : warning)],
+          orphanedOverlayKeys: extractedData.orphaned_overlay_keys || [],
+          metrics: {
+            engine: "SpecCraft Multi-Framework Analyzer",
+            filesScanned: extractedData.files_scanned,
+            totalLoc: extractedData.total_loc,
+            durationMs: extractedData.parse_duration_ms,
+          },
+        });
+
+        if (saved && !saved.ok) throw new Error(saved.error);
         // Set state from backend response
         setEndpoints(finalEndpoints);
         setDiagnostics(extractedData.diagnostics || []);
@@ -186,20 +214,6 @@ export default function ProjectUploader({
           totalLoc: extractedData.total_loc,
           durationMs: extractedData.parse_duration_ms,
           engine: "SpecCraft Multi-Framework Analyzer",
-        });
-
-        // Pass up for localStorage persistence
-        onParseSuccess?.({
-          endpoints: finalEndpoints,
-          openApiSpec: null,
-          schemas: extractedData.schemas || {},
-          diagnostics: extractedData.diagnostics || [],
-          orphanedOverlayKeys: extractedData.orphaned_overlay_keys || [],
-          metrics: {
-            filesScanned: extractedData.files_scanned,
-            totalLoc: extractedData.total_loc,
-            durationMs: extractedData.parse_duration_ms,
-          },
         });
 
         const draftCount = finalEndpoints.filter((ep) => ep._aiDrafted).length;
@@ -225,6 +239,12 @@ export default function ProjectUploader({
           finalEndpoints = enrichRes.updatedEndpoints;
         }
 
+        if (request !== requestId.current) return;
+        const saved = onParseSuccess?.({ ...localRes, endpoints: finalEndpoints, origin, projectId,
+          metrics: { engine: "Client-side Regex Fallback", filesScanned: 1, totalLoc: code.split("\n").length, durationMs: localRes.parseTimeMs },
+          diagnostics: [{ severity: "warning", message: "Limited local regex analysis; schemas and unsupported constructs may be missing." }],
+        });
+        if (saved && !saved.ok) throw new Error(saved.error);
         setEndpoints(finalEndpoints);
         setMetrics({
           filesScanned: 1,
@@ -233,7 +253,6 @@ export default function ProjectUploader({
           engine: "Client-side Regex Fallback",
         });
 
-        onParseSuccess?.({ ...localRes, endpoints: finalEndpoints });
 
         setStatus({
           type: "warning",
@@ -241,12 +260,13 @@ export default function ProjectUploader({
         });
       }
     } catch (err) {
+      if (request !== requestId.current) return;
       setStatus({
         type: "danger",
         message: err.message || "Failed to extract routes.",
       });
     } finally {
-      setIsLoading(false);
+      if (request === requestId.current) setIsLoading(false);
     }
   }
 

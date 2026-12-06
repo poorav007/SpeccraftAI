@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, Sparkles } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import AiCopilotDrawer from "./components/common/AiCopilotDrawer.jsx";
@@ -9,8 +9,10 @@ import ExportCenterPage from "./pages/ExportCenterPage.jsx";
 import SpecificationDiffPage from "./pages/SpecificationDiffPage.jsx";
 import SpecificationEditorPage from "./pages/SpecificationEditorPage.jsx";
 import { checkBackendHealth, deleteOverlayEntry, saveOverlayEntry } from "./services/apiClient.js";
-import { STORAGE_KEY, loadState, resetState, saveState } from "./utils/localStorage.js";
+import { loadState, createDefaultState, saveState, getStorageWarning } from "./utils/localStorage.js";
 import { updateEndpointMetadata } from "./utils/routeHelpers.js";
+
+import { applyImport, applyDraft, emptyMetadata } from "./utils/projectState.js";
 
 const WAKE_BUDGET_SECONDS = 50;
 const THEME_STORAGE_KEY = "sc-theme";
@@ -36,16 +38,23 @@ function readInitialAiSidebarOpen() {
 
 export default function App() {
   const [state, setState] = useState(() => loadState());
+  const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
   const [activeScreen, setActiveScreen] = useState("import");
   const [aiCopilotOpen, setAiCopilotOpen] = useState(readInitialAiSidebarOpen);
   const [aiSidebarWidth, setAiSidebarWidth] = useState(360);
   const [theme, setTheme] = useState(readInitialTheme);
-  const [parseMetadata, setParseMetadata] = useState({
-    schemas: {},
-    metrics: null,
-    diagnostics: [],
-    orphanedOverlayKeys: [],
-  });
+  const parseMetadata = state.parseMetadata || emptyMetadata();
+  const currentState = useRef(state);
+  currentState.current = state;
+  const [retryHealth, setRetryHealth] = useState(0);
+  const [storageError, setStorageError] = useState(getStorageWarning);
+  function commit(next) {
+    currentState.current = next;
+    setState(next);
+    const result = saveState(next);
+    setStorageError(result.ok ? null : `Not saved: ${result.error} Keep this tab open and download your work before clearing browser storage.`);
+    return result;
+  }
   const [backendStatus, setBackendStatus] = useState({
     checked: false,
     online: false,
@@ -128,7 +137,7 @@ export default function App() {
       if (wakeInterval) clearInterval(wakeInterval);
       controller.abort();
     };
-  }, []);
+  }, [retryHealth]);
 
   function handleToggleManualLocalMode() {
     setBackendStatus((prev) => {
@@ -152,37 +161,24 @@ export default function App() {
 
   const effectiveBackendOnline = backendStatus.manualLocalMode ? false : backendStatus.online;
 
-  function handleParseSuccess({
-    endpoints = [],
-    openApiSpec = null,
-    schemas = {},
-    metrics = null,
-    diagnostics = [],
-    orphanedOverlayKeys = [],
-  }) {
-    const nextState = {
-      ...state,
-      endpoints,
-      specs: openApiSpec
-        ? {
-            ...state.specs,
-            "parsed-preview": openApiSpec,
-          }
-        : state.specs,
-    };
-
-    setParseMetadata({
-      schemas: schemas || {},
-      metrics: metrics || null,
-      diagnostics: diagnostics || [],
-      orphanedOverlayKeys: orphanedOverlayKeys || [],
-    });
-
-    const result = saveState(nextState);
-    if (result.ok) {
-      setState(nextState);
+  function handleParseSuccess(incoming) {
+    const previous = currentState.current;
+    if (previous.endpoints.length || previous.draft || previous.specs?.["parsed-preview"]) {
+      const same = previous.project.origin === incoming.origin;
+      const oldKeys = new Set(previous.endpoints.map(ep => `${ep.method} ${ep.path}`));
+      const newKeys = new Set(incoming.endpoints.map(ep => `${ep.method} ${ep.path}`));
+      const added = [...newKeys].filter(key => !oldKeys.has(key)).length;
+      const removed = [...oldKeys].filter(key => !newKeys.has(key)).length;
+      const changed = incoming.endpoints.filter(ep => {
+        const old = previous.endpoints.find(item => item.method === ep.method && item.path === ep.path);
+        return old && JSON.stringify(old) !== JSON.stringify(ep);
+      }).length;
+      const message = same
+        ? `Re-import: ${added} added, ${removed} removed, ${changed} changed route records. Replace source analysis? Your specification and draft will be retained and marked stale; regenerate only after review.`
+        : "Replace the current project? This clears its specification, draft, diagnostics and comparison. Download any work you need first.";
+      if (!window.confirm(message)) return { ok: false, error: "Import replacement cancelled; current project retained." };
     }
-    return result;
+    return commit(applyImport(previous, incoming, crypto.randomUUID()));
   }
 
   function handleUpdateEndpoint(updatedEndpoint) {
@@ -192,12 +188,9 @@ export default function App() {
       ...state,
       endpoints: updatedEndpoints,
     };
-    const result = saveState(nextState);
-    if (result.ok) {
-      setState(nextState);
-    }
+    const result = commit({ ...nextState, diff: null, project: { ...nextState.project, sourceRevision: crypto.randomUUID() } });
     // Persist non-destructive documentation overlay asynchronously when backend is online
-    saveOverlayEntry(cleanEndpoint, _overlaySource);
+    saveOverlayEntry(cleanEndpoint, _overlaySource, state.project.projectId).then(result => { if (!result.ok) toast.warning("Metadata retained locally; backend overlay was not saved."); });
     return result;
   }
 
@@ -207,25 +200,19 @@ export default function App() {
       ...state,
       endpoints: cleanEndpoints,
     };
-    const result = saveState(nextState);
-    if (result.ok) {
-      setState(nextState);
-    }
+    const result = commit({ ...nextState, diff: null, project: { ...nextState.project, sourceRevision: crypto.randomUUID() } });
     return result;
   }
 
   function handleDismissOrphanedKey(key) {
-    setParseMetadata((prev) => ({
-      ...prev,
-      orphanedOverlayKeys: (prev.orphanedOverlayKeys || []).filter((k) => k !== key),
-    }));
-    deleteOverlayEntry(key);
+    commit({ ...state, parseMetadata: { ...parseMetadata, orphanedOverlayKeys: parseMetadata.orphanedOverlayKeys.filter(k => k !== key) } });
+    deleteOverlayEntry(key, state.project.projectId);
   }
 
   function handleReset() {
-    const fresh = resetState();
-    setState(fresh);
-    setParseMetadata({ schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [] });
+    if (!window.confirm("Reset the workspace and discard its specification and draft?")) return;
+    setWorkspaceEpoch(value => value + 1);
+    commit(createDefaultState());
     setActiveScreen("import");
   }
 
@@ -266,7 +253,6 @@ export default function App() {
         backendStatus={{ ...backendStatus, online: effectiveBackendOnline }}
         onToggleLocalMode={handleToggleManualLocalMode}
         onReset={handleReset}
-        onOpenAiCopilot={() => handleToggleAiCopilot()}
         theme={theme}
         onToggleTheme={handleToggleTheme}
       />
@@ -277,6 +263,8 @@ export default function App() {
         width={aiSidebarWidth}
         onWidthChange={setAiSidebarWidth}
         onClose={() => handleToggleAiCopilot(false)}
+        key={state.project.projectId}
+        diffReport={state.diff?.report || null}
         endpoints={state.endpoints || []}
         schemas={parseMetadata.schemas}
         spec={state.specs?.["parsed-preview"] || null}
@@ -284,27 +272,7 @@ export default function App() {
       />
 
       {/* Floating Bottom-Right AI Assistant Island */}
-      <div
-        className="sc-ai-island-wrapper"
-        data-hidden={aiCopilotOpen ? "true" : "false"}
-      >
-        <button
-          type="button"
-          className="sc-ai-island-btn"
-          onClick={() => handleToggleAiCopilot(true)}
-          aria-label="Open AI Assistant"
-          aria-expanded={aiCopilotOpen}
-          title="Open AI Assistant"
-        >
-          <span className="sc-ai-island-icon" aria-hidden="true">
-            <Sparkles size={15} strokeWidth={2.1} />
-          </span>
-          <span className="sc-ai-island-label">AI Assistant</span>
-        </button>
-      </div>
-
-      {/* Floating Bottom-Right AI Assistant Island */}
-      <div
+      {!aiCopilotOpen && <div
         className="sc-ai-island-wrap"
         data-hidden={aiCopilotOpen ? "true" : "false"}
         aria-hidden={aiCopilotOpen}
@@ -322,18 +290,24 @@ export default function App() {
           </span>
           <span className="sc-ai-island-label">AI Assistant</span>
         </button>
-      </div>
+      </div>}
 
       {/* Main Studio Workspace */}
       <main id="main-content" tabIndex={-1} className="sc-main-content">
+        {storageError && <div className="alert alert-danger" role="alert">{storageError}</div>}
+        {activeScreen !== "editor" && state.draft && state.draft.status !== "valid" && <div className="alert alert-warning" role="status">Specification draft is unvalidated or invalid. AI Assistant and comparison context use the last valid specification snapshot. Open Specification to repair or validate the draft.</div>}
+        {state.project.sourceRevision && state.project.sourceRevision !== state.project.specSourceRevision && <div className="alert alert-warning" role="status">{state.specs?.["parsed-preview"] ? "Source changed: specification is a retained snapshot. Review the extracted routes before deliberately regenerating." : "Specification not generated for this source."}</div>}
         <div key={activeScreen} className="sc-page-container sc-screen-enter">
           {activeScreen === "import" && (
             <div>
               <CodebaseImportPage
+                key={`${state.project.projectId}:${workspaceEpoch}`}
+                project={state.project}
                 endpoints={state.endpoints}
                 backendStatus={{ ...backendStatus, online: effectiveBackendOnline }}
                 wakeElapsedSeconds={wakeElapsedSeconds}
                 wakeBudgetSeconds={WAKE_BUDGET_SECONDS}
+                onRetryBackend={() => setRetryHealth(n => n + 1)}
                 onBackendConfirmedOnline={handleBackendConfirmedOnline}
                 onParseSuccess={handleParseSuccess}
               />
@@ -375,17 +349,9 @@ export default function App() {
               schemas={parseMetadata.schemas}
               initialSpec={state.specs?.["parsed-preview"] || null}
               theme={theme}
-              onSaveSpec={(spec) => {
-                const nextState = {
-                  ...state,
-                  specs: {
-                    ...state.specs,
-                    "parsed-preview": spec,
-                  },
-                };
-                saveState(nextState);
-                setState(nextState);
-              }}
+              draft={state.draft}
+              onDraftChange={(draft, document) => commit(applyDraft(currentState.current, draft, document))}
+              onSaveSpec={() => commit({ ...currentState.current, project: { ...currentState.current.project, specSourceRevision: currentState.current.project.sourceRevision } })}
               onNavigate={(screenId) => setActiveScreen(screenId)}
             />
           )}
@@ -393,11 +359,14 @@ export default function App() {
           {activeScreen === "diff" && (
             <SpecificationDiffPage
               currentSpec={state.specs?.["parsed-preview"] || null}
+              savedDiff={state.diff}
+              onDiffChange={(diff) => commit({ ...currentState.current, diff })}
               onNavigate={(screenId) => setActiveScreen(screenId)}
             />
           )}
 
-          {activeScreen === "export" && (
+          {activeScreen === "export" && state.draft && state.draft.status !== "valid" && <div className="alert alert-warning">Exports blocked: repair or validate your draft in Specification first.</div>}
+          {activeScreen === "export" && (!state.draft || state.draft.status === "valid") && (
             <ExportCenterPage
               spec={state.specs?.["parsed-preview"] || null}
               endpoints={state.endpoints || []}
@@ -410,29 +379,13 @@ export default function App() {
                     "parsed-preview": sampleSpec,
                   },
                 };
-                saveState(nextState);
-                setState(nextState);
+                if (window.confirm("Replace the active specification with the labeled sample?")) commit({ ...nextState, draft: null, diff: null });
               }}
               onNavigate={(screenId) => setActiveScreen(screenId)}
             />
           )}
 
-          {/* Developer State Inspector Footer */}
-          <footer className="mt-5 pt-3 border-top">
-            <details className="text-muted small">
-              <summary className="user-select-none">
-                Developer Persisted State (<code>localStorage[&apos;{STORAGE_KEY}&apos;]</code>)
-              </summary>
-              <div className="sc-card mt-2 p-2">
-                <pre
-                  className="mb-0 font-monospace sc-code-surface p-2 rounded"
-                  style={{ maxHeight: "200px", overflow: "auto", fontSize: "11px" }}
-                >
-                  {JSON.stringify(state, null, 2)}
-                </pre>
-              </div>
-            </details>
-          </footer>
+
         </div>
       </main>
     </div>

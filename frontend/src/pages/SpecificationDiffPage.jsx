@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -27,26 +27,38 @@ import {
 export default function SpecificationDiffPage({
   currentSpec = null,
   onNavigate,
+  savedDiff = null,
+  onDiffChange,
 }) {
   const [baselineText, setBaselineText] = useState(() =>
-    JSON.stringify(SAMPLE_SHOP_V1, null, 2)
+    savedDiff?.baselineText || JSON.stringify(SAMPLE_SHOP_V1, null, 2)
   );
   const [targetText, setTargetText] = useState(() =>
-    JSON.stringify(SAMPLE_SHOP_V2, null, 2)
+    savedDiff?.targetText || JSON.stringify(currentSpec || SAMPLE_SHOP_V2, null, 2)
   );
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [diffReport, setDiffReport] = useState(null);
+  const [diffReport, setLocalDiffReport] = useState(savedDiff?.report || null);
+  const sequence = useRef(0);
+  function invalidateComparison(nextBaseline, nextTarget) {
+    sequence.current += 1;
+    setLoading(false);
+    setLocalDiffReport(null);
+    onDiffChange?.({ report: null, baselineText: nextBaseline, targetText: nextTarget });
+  }
   const [filterType, setFilterType] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [isClientFallback, setIsClientFallback] = useState(false);
 
   useEffect(() => {
-    handleRunDiff();
+    return () => { sequence.current += 1; };
   }, []);
 
   async function handleRunDiff(customBaseline, customTarget) {
+    const request = ++sequence.current;
+    setLocalDiffReport(null);
+    onDiffChange?.(null);
     setLoading(true);
     setError(null);
     setIsClientFallback(false);
@@ -54,6 +66,11 @@ export default function SpecificationDiffPage({
     const bText = customBaseline ?? baselineText;
     const tText = customTarget ?? targetText;
 
+    function publish(report) {
+      if (request !== sequence.current) return;
+      setLocalDiffReport(report);
+      onDiffChange?.({ report, baselineText: bText, targetText: tText });
+    }
     let bParsed, tParsed;
     try {
       bParsed = JSON.parse(bText);
@@ -73,19 +90,21 @@ export default function SpecificationDiffPage({
 
     try {
       const apiRes = await compareOpenApiSpecs(bParsed, tParsed);
+      if (request !== sequence.current) return;
       if (apiRes.ok && apiRes.report) {
-        setDiffReport(apiRes.report);
+        publish(apiRes.report);
       } else {
         const fallback = compareSpecsClientSide(bParsed, tParsed);
-        setDiffReport(fallback);
+        publish(fallback);
         setIsClientFallback(true);
       }
     } catch {
+      if (request !== sequence.current) return;
       const fallback = compareSpecsClientSide(bParsed, tParsed);
-      setDiffReport(fallback);
+      publish(fallback);
       setIsClientFallback(true);
     } finally {
-      setLoading(false);
+      if (request === sequence.current) setLoading(false);
     }
   }
 
@@ -208,7 +227,7 @@ export default function SpecificationDiffPage({
                 className="form-control font-monospace small sc-code-surface"
                 rows={8}
                 value={baselineText}
-                onChange={(e) => setBaselineText(e.target.value)}
+                onChange={(e) => { setBaselineText(e.target.value); invalidateComparison(e.target.value, targetText); }}
                 placeholder="Paste baseline OpenAPI 3.0 JSON here..."
                 spellCheck={false}
               />
@@ -226,7 +245,7 @@ export default function SpecificationDiffPage({
                 className="form-control font-monospace small sc-code-surface"
                 rows={8}
                 value={targetText}
-                onChange={(e) => setTargetText(e.target.value)}
+                onChange={(e) => { setTargetText(e.target.value); invalidateComparison(baselineText, e.target.value); }}
                 placeholder="Paste target OpenAPI 3.0 JSON here..."
                 spellCheck={false}
               />
