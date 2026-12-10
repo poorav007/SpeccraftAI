@@ -1,0 +1,2 @@
+# Preserve verbatim Markdown hard breaks and blank lines at section boundaries.
+*.md text eol=lf whitespace=-blank-at-eol,-blank-at-eof
