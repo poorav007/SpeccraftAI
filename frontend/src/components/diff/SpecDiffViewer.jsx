@@ -325,7 +325,7 @@ export default function SpecDiffViewer({ changes = [], diffReport = null, onAskA
                                 ) : (
                                   <CheckCircle2 size={11} aria-hidden="true" />
                                 )}
-                                <span>{isBreaking ? "Breaking" : "Safe"}</span>
+                                <span>{getSeverityBadge(card.severity || "unknown", isBreaking).label}</span>
                               </span>
                             </div>
 
@@ -388,11 +388,14 @@ export default function SpecDiffViewer({ changes = [], diffReport = null, onAskA
               const severityBadge = getSeverityBadge(change.severity, change.is_breaking);
               const changeBadge = getChangeBadge(change.change_type);
               const methodClass = getMethodBadgeClass(change.method);
-              const isExpanded = Boolean(expandedRows[idx]);
-              const impactNote = impactByRow[idx];
+              const rowId = change.id || idx;
+              const oldEvidence = change.details?.previous;
+              const newEvidence = change.details?.current;
+              const isExpanded = Boolean(expandedRows[rowId]);
+              const impactNote = impactByRow[rowId];
 
               return (
-                <React.Fragment key={`${change.location || "loc"}-${change.change_type}-${idx}`}>
+                <React.Fragment key={rowId}>
                   <tr className={change.is_breaking ? "table-danger-subtle" : ""}>
                     <td>
                       <span
@@ -449,18 +452,18 @@ export default function SpecDiffViewer({ changes = [], diffReport = null, onAskA
                         <button
                           type="button"
                           className="btn btn-sm btn-outline-primary py-1 px-2"
-                          onClick={() => handleExplainChange(change, idx)}
-                          disabled={explainingRowIdx === idx}
+                          onClick={() => handleExplainChange(change, rowId)}
+                          disabled={explainingRowIdx === rowId}
                           title="Generate consumer impact explanation"
                         >
                           <Sparkles size={11} aria-hidden="true" />
-                          <span className="ms-1">{explainingRowIdx === idx ? "..." : "Explain"}</span>
+                          <span className="ms-1">{explainingRowIdx === rowId ? "..." : "Explain"}</span>
                         </button>
                         {(change.old_value !== null || change.new_value !== null) && (
                           <button
                             type="button"
                             className="btn btn-sm btn-outline-secondary py-1 px-2"
-                            onClick={() => toggleRow(idx)}
+                            onClick={() => toggleRow(rowId)}
                             aria-expanded={isExpanded}
                             title="Toggle before/after JSON snapshot"
                           >
@@ -498,6 +501,7 @@ export default function SpecDiffViewer({ changes = [], diffReport = null, onAskA
                   {isExpanded && (
                     <tr style={{ background: "var(--sc-elevated)" }}>
                       <td colSpan={5} className="p-3">
+                        {change.affected_operations?.length > 0 && <p>Affected operations: {change.affected_operations.join(", ")}</p>}
                         <div className="row g-2">
                           <div className="col-12 col-md-6">
                             <div className="text-secondary fw-semibold small mb-1">
@@ -507,7 +511,7 @@ export default function SpecDiffViewer({ changes = [], diffReport = null, onAskA
                               className="sc-diff-before mb-0 font-monospace"
                               style={{ maxHeight: "160px", overflow: "auto", fontSize: "11px" }}
                             >
-                              {change.old_value !== null
+                              {oldEvidence ? (oldEvidence.present ? JSON.stringify(oldEvidence.value, null, 2) : "<absent>") : change.old_value !== null
                                 ? JSON.stringify(change.old_value, null, 2)
                                 : "<none / not present>"}
                             </pre>
@@ -520,7 +524,7 @@ export default function SpecDiffViewer({ changes = [], diffReport = null, onAskA
                               className="sc-diff-after mb-0 font-monospace"
                               style={{ maxHeight: "160px", overflow: "auto", fontSize: "11px" }}
                             >
-                              {change.new_value !== null
+                              {newEvidence ? (newEvidence.present ? JSON.stringify(newEvidence.value, null, 2) : "<absent>") : change.new_value !== null
                                 ? JSON.stringify(change.new_value, null, 2)
                                 : "<deleted / not present>"}
                             </pre>

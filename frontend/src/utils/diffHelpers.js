@@ -24,7 +24,7 @@ export function filterChanges(changes = [], { filterType = "all", search = "" } 
     // 1. Filter type check
     if (filterType === "breaking" && !change.is_breaking) return false;
     if (filterType === "potentially_breaking" && severity !== "potentially_breaking") return false;
-    if (filterType === "non_breaking" && change.is_breaking) return false;
+    if (filterType === "non_breaking" && severity !== "non_breaking") return false;
     if (filterType === "documentation_only" && severity !== "documentation_only") return false;
     if (filterType === "unknown" && severity !== "unknown" && change.change_type !== "unknown_construct") return false;
     if (filterType === "added" && change.change_type !== "added") return false;
@@ -78,7 +78,7 @@ export function computeDiffStats(changes = []) {
     total: changes.length,
     breaking: changes.filter((c) => c.is_breaking).length,
     potentiallyBreaking: changes.filter((c) => c.severity === "potentially_breaking").length,
-    nonBreaking: changes.filter((c) => !c.is_breaking).length,
+    nonBreaking: changes.filter((c) => (c.severity || (c.is_breaking ? "breaking" : "non_breaking")) === "non_breaking").length,
     documentationOnly: changes.filter((c) => c.severity === "documentation_only").length,
     unknown: changes.filter((c) => c.severity === "unknown" || c.change_type === "unknown_construct").length,
     added: changes.filter((c) => c.change_type === "added").length,

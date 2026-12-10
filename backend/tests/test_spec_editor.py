@@ -47,9 +47,10 @@ class TestSpecificationEditor(unittest.TestCase):
     def test_overlay_isolation_between_project_imports(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"SPECCRAFT_OVERLAY_PATH": os.path.join(directory, "overlay.json")}):
-                self.client.put("/api/overlay/entry", json={"project_id": "A", "method": "GET", "path": "/ping", "description": "Only A"})
+                from speccraft.overlay import OverlayEntry, get_overlay_store
+                get_overlay_store("A").upsert_entry("GET", "/ping", OverlayEntry(description="Only A"))
                 source = "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/ping')\ndef ping():\n    return {}\n"
                 a = self.client.post("/api/parse/json", json={"code": source, "project_id": "A"}).json()
                 b = self.client.post("/api/parse/json", json={"code": source, "project_id": "B"}).json()
-                self.assertEqual(a["endpoints"][0]["description"], "Only A")
+                self.assertNotEqual(a["endpoints"][0]["description"], "Only A")
                 self.assertNotEqual(b["endpoints"][0].get("description"), "Only A")

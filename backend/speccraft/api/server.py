@@ -5,9 +5,12 @@ Exposes REST API endpoints and handles CORS configuration for Vite React fronten
 
 from __future__ import annotations
 
+import asyncio
 import os
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
+from starlette.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from speccraft.api.routes import api_router
 
@@ -26,6 +29,47 @@ def _build_allowed_origins() -> list[str]:
     return list(dict.fromkeys([*defaults, *extra]))
 
 
+class BoundedBody:
+    """Cap actual request bytes, including chunked uploads, before parsing."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH"}:
+            return await self.app(scope, receive, send)
+        path = scope["path"].rstrip("/")
+        limit = 11 * 1024 * 1024 if path == "/api/parse" else 4 * 1024 * 1024
+        if path in {"/api/github/pr-review", "/api/github/comment-preview"} or path.startswith("/api/ai/"):
+            limit = 256 * 1024
+        data = bytearray()
+        deadline = asyncio.get_running_loop().time() + 30
+        while True:
+            try:
+                message = await asyncio.wait_for(receive(), deadline - asyncio.get_running_loop().time())
+            except asyncio.TimeoutError:
+                return await JSONResponse({"detail": "Request timed out."}, 408)(scope, receive, send)
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(data) + len(chunk) > limit:
+                return await JSONResponse({"detail": "Request too large."}, 413)(scope, receive, send)
+            data.extend(chunk)
+            if not message.get("more_body"):
+                break
+
+        body = bytes(data)
+
+        async def replay():
+            nonlocal body
+            if body is None:
+                return await receive()
+            chunk, body = body, None
+            return {"type": "http.request", "body": chunk, "more_body": False}
+
+        await self.app(scope, replay, send)
+
+
 def create_app() -> FastAPI:
     """Create and configure the SpecCraft AI FastAPI application instance."""
     app = FastAPI(
@@ -35,6 +79,12 @@ def create_app() -> FastAPI:
         docs_url="/docs",
         redoc_url="/redoc",
     )
+
+    app.add_middleware(BoundedBody)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        return JSONResponse({"detail": "Invalid request fields."}, status_code=422)
 
     # Configure CORS for local and deployed Render frontends (no credentials needed)
     app.add_middleware(

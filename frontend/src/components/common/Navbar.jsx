@@ -15,16 +15,12 @@ import {
   Sparkles,
   Sun,
   Trash2,
-  Zap,
 } from "lucide-react";
 import { checkBackendHealth } from "../../services/apiClient.js";
 
 /**
  * Left Studio Sidebar (desktop, collapsible 244px <-> 68px) that adapts into a
  * sticky mobile top header + 5-item bottom navigation bar on mobile (< 768px).
- *
- * NOTE (Section 1.1): Temporary <Zap> vector mark remains until the owner-supplied
- * `speccraft-logo.webp` (500x500 WebP) is placed in the workspace assets directory.
  */
 export default function Navbar({
   activeScreen = "import",
@@ -194,7 +190,7 @@ export default function Navbar({
         >
           <span className="sc-brand-title">
             <span className="sc-brand-mark" aria-hidden="true">
-              <Zap size={15} strokeWidth={2.2} />
+              <img src="/speccraft-logo.webp" width="28" height="28" alt="" />
             </span>
             <span>SpecCraft AI</span>
           </span>
@@ -254,7 +250,7 @@ export default function Navbar({
           >
             <span className="sc-brand-title">
               <span className="sc-brand-mark" aria-hidden="true">
-                <Zap size={16} strokeWidth={2.2} />
+                <img src="/speccraft-logo.webp" width="28" height="28" alt="" />
               </span>
               <span className="sc-brand-text text-truncate">SpecCraft AI</span>
             </span>

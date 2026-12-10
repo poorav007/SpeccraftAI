@@ -18,7 +18,7 @@ function opIdentity(ep) {
 
 function summarizeParams(params = []) {
   return (Array.isArray(params) ? params : [])
-    .map((p) => `${p.name}:${p.location || p.in || "query"}:${Boolean(p.required)}:${p.type || p.schema?.type || "string"}`)
+    .map((p) => `${p.name}:${p.location || p.in || "query"}:${Boolean(p.required)}:${JSON.stringify(p.schema || p.type || null)}`)
     .sort();
 }
 
@@ -79,10 +79,10 @@ export function detectDocumentationDrift({
       const newParams = JSON.stringify(summarizeParams(ep.parameters));
       const oldBody = JSON.stringify(oldEp.request_body || null);
       const newBody = JSON.stringify(ep.request_body || null);
-      const oldResp = JSON.stringify(Object.keys(oldEp.responses || {}).sort());
-      const newResp = JSON.stringify(Object.keys(ep.responses || {}).sort());
+      const oldResp = JSON.stringify(oldEp.responses || {});
+      const newResp = JSON.stringify(ep.responses || {});
 
-      if (oldParams !== newParams || oldBody !== newBody || oldResp !== newResp) {
+      if (oldParams !== newParams || oldBody !== newBody || oldResp !== newResp || JSON.stringify(oldEp.security) !== JSON.stringify(ep.security)) {
         contractChanged.push({
           key,
           previous: oldEp,
@@ -90,6 +90,7 @@ export function detectDocumentationDrift({
           reasons: [
             oldParams !== newParams ? "parameters changed" : null,
             oldBody !== newBody ? "request body changed" : null,
+            JSON.stringify(oldEp.security) !== JSON.stringify(ep.security) ? "security changed" : null,
             oldResp !== newResp ? "responses changed" : null,
           ].filter(Boolean),
         });

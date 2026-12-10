@@ -6,7 +6,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
-const target = await (await fetch("http://127.0.0.1:9222/json/new?about:blank", { method: "PUT" })).json();
+const debugPort = Number(process.env.SPECCRAFT_BROWSER_PORT || 9222);
+const target = await (await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: "PUT" })).json();
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise(resolve => ws.addEventListener("open", resolve, { once: true }));
 let sequence = 0;
@@ -140,6 +141,7 @@ try {
   await edit("#spec-split-editor", JSON.stringify(spec, null, 2));
   await valid();
   await click("Change Review");
+  assert.equal(await evaluate("document.querySelector('#diff-s1-input').value"), "");
   await click("Load Shop API Preset (v1 vs v2)");
   await until("!!JSON.parse(localStorage.getItem('speccraft')).diff?.report");
   const diff = (await state()).diff;
@@ -229,6 +231,15 @@ try {
   await until(`Number(document.querySelector('[aria-label="Resize editor and preview panes"]').getAttribute('aria-valuenow')) > ${splitBefore}`);
   pass("CodeMirror 6 search/theme preservation, collapsible navigation, and keyboard-resizable split panes");
 
+  await click("API Explorer");
+  await click("Edit Metadata");
+  await edit("#meta-summary", "Phase 6A authored summary");
+  await click("Save Metadata");
+  await until("JSON.stringify(JSON.parse(localStorage.getItem('speccraft')).specs['parsed-preview']).includes('Phase 6A authored summary')");
+  await click("Specification");
+  assert.ok((await readEditor("#spec-split-editor")).includes("Phase 6A authored summary"));
+  pass("visual metadata edits reach the canonical document and code editor");
+
   await click("Import");
   await click("Direct Code Editor");
   await edit(codeSelector, source + '\n@app.get("/browser-new")\ndef browser_new():\n    return {}\n');
@@ -236,6 +247,24 @@ try {
   await until("JSON.parse(localStorage.getItem('speccraft')).endpoints.length===4");
   assert.equal((await state()).specs["parsed-preview"].info.description, spec.info.description);
   assert.equal(await evaluate("document.body.innerText.includes('Source changed')"), true);
+  await click("Export & Share");
+  await until("document.body.innerText.includes('Download outdated snapshot')");
+  assert.equal(await evaluate("[...document.querySelectorAll('button')].some(b=>b.innerText==='Download JSON')"), false);
+  assert.equal(await evaluate("[...document.querySelectorAll('button')].find(b=>b.innerText==='Download outdated snapshot').disabled"), true);
+  await navigate();
+  await click("Export & Share");
+  await until("document.body.innerText.includes('Download outdated snapshot')");
+  await evaluate("document.querySelector('.alert-warning input[type=checkbox]').click()");
+  const priorDownloads = downloads.size;
+  await click("Download outdated snapshot");
+  for (let i=0; i < 100 && (downloads.size === priorDownloads || [...downloads.values()].at(-1)?.state !== 'completed'); i++) await delay(100);
+  const staleFile = [...downloads.values()].at(-1);
+  const retained = JSON.parse(await fs.readFile(path.join(downloadDir, staleFile.name), "utf8"));
+  assert.equal(retained.provenance.status, "outdated");
+  assert.notEqual(retained.provenance.sourceRevision, retained.provenance.latestSourceRevision);
+  assert.equal(retained.provenance.validation.is_valid, true);
+  assert.ok(JSON.stringify(retained.spec).includes("Phase 6A authored summary"));
+  pass("stale state survives refresh and only acknowledged revision-labeled output downloads");
   await click("Specification");
   await click("Synchronize with source");
   await until("!!JSON.parse(localStorage.getItem('speccraft')).specs['parsed-preview'].paths['/browser-new']");

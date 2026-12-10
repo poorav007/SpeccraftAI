@@ -260,7 +260,10 @@ export default function AiCopilotDrawer({
     }
   }, [externalPrompt, isOpen]);
 
-  useEffect(() => () => requestAbortRef.current?.abort(), []);
+  useEffect(() => {
+    setIsThinking(false);
+    return () => requestAbortRef.current?.abort();
+  }, [specRevision]);
 
   useEffect(() => {
     function onPointerMove(e) {
@@ -329,6 +332,7 @@ export default function AiCopilotDrawer({
     });
 
     const res = await queryAiAssistant(payload, { signal: controller.signal });
+    if (requestAbortRef.current !== controller) return;
     if (controller.signal.aborted) {
       setMessages((prev) => [
         ...prev,
@@ -398,9 +402,9 @@ export default function AiCopilotDrawer({
     setIsThinking(false);
   }
 
-  function handleAcceptPatch(msgId, patch, selectedEditIds) {
+  async function handleAcceptPatch(msgId, patch, selectedEditIds) {
     if (!onApplyAiPatch) return;
-    const result = onApplyAiPatch(patch, selectedEditIds);
+    const result = await onApplyAiPatch(patch, selectedEditIds);
     if (result?.ok) {
       setPatchStatuses((prev) => ({
         ...prev,
@@ -495,7 +499,7 @@ export default function AiCopilotDrawer({
             className={`btn btn-sm ${showByok ? "btn-primary" : "btn-outline-secondary"} py-1 px-2`}
             onClick={() => setShowByok((v) => !v)}
             aria-expanded={showByok}
-            title="Configure BYOK Gemini / OpenAI / Ollama"
+            title="Configure Gemini or OpenAI credentials"
           >
             <KeyRound size={12} aria-hidden="true" />
             <span>BYOK</span>
@@ -609,10 +613,9 @@ export default function AiCopilotDrawer({
                 value={byok.provider}
                 onChange={(e) => handleSaveByok({ ...byok, provider: e.target.value })}
               >
-                <option value="server">Server Default</option>
+                <option value="server">Offline helpers</option>
                 <option value="gemini">Gemini</option>
                 <option value="openai">OpenAI</option>
-                <option value="ollama">Local Ollama</option>
               </select>
             </div>
             <div className="row g-2">
@@ -630,23 +633,10 @@ export default function AiCopilotDrawer({
                   onChange={(e) => handleSaveByok({ ...byok, apiKey: e.target.value })}
                 />
               </div>
-              <div className="col-6">
-                <label htmlFor="byok-ollama" className="form-label mb-1">
-                  Local Ollama URL
-                </label>
-                <input
-                  id="byok-ollama"
-                  type="url"
-                  className="form-control form-control-sm font-monospace"
-                  placeholder="http://localhost:11434"
-                  value={byok.ollamaUrl}
-                  onChange={(e) => handleSaveByok({ ...byok, ollamaUrl: e.target.value })}
-                />
-              </div>
             </div>
           </div>
           <div className="form-text mt-1" style={{ fontSize: "11px" }}>
-            Stored strictly in <code>sessionStorage</code> and never persisted or logged.
+            Using a provider sends its key and the selected context through the backend. The browser keeps settings in session storage.
           </div>
         </div>
       )}

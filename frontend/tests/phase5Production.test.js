@@ -6,6 +6,7 @@ import {
   deleteWorkspace,
   duplicateWorkspace,
   listWorkspaces,
+  loadActiveWorkspace,
   renameWorkspace,
   switchWorkspace,
   syncActiveWorkspaceState,
@@ -83,4 +84,26 @@ describe("Phase 5 Multiple Device-Local Workspaces", () => {
     const res = deleteWorkspace(list[0].id);
     expect(res.ok).toBe(false);
   });
+});
+
+
+it("preserves a corrupt workspace index and blocks a stale-tab write", () => {
+  installMockStorage();
+  const a = createWorkspace("A");
+  const b = createWorkspace("B");
+  const endpoint = [{ method: "get", path: "/same" }];
+  expect(syncActiveWorkspaceState({ ...b.state, endpoints: endpoint }, b.workspaceId).ok).toBe(true);
+  expect(syncActiveWorkspaceState({ ...a.state, endpoints: endpoint }, a.workspaceId).ok).toBe(false);
+  expect(loadActiveWorkspace().project.projectId).toBe(b.workspaceId);
+  localStorage.setItem(WORKSPACES_STORAGE_KEY, "{damaged");
+  expect(syncActiveWorkspaceState(a.state).ok).toBe(false);
+  expect(createWorkspace("C").ok).toBe(false);
+  expect(localStorage.getItem(WORKSPACES_STORAGE_KEY)).toBe("{damaged");
+});
+
+it("keeps credentials out of both persistence records", () => {
+  installMockStorage();
+  const a = createWorkspace("A");
+  expect(syncActiveWorkspaceState({ ...a.state, specs: { unsafe: { headers: { Authorization: "Bearer fixture-only" } } } }).ok).toBe(false);
+  for (const key of [WORKSPACES_STORAGE_KEY, STORAGE_KEY]) expect(localStorage.getItem(key)).not.toContain("fixture-only");
 });

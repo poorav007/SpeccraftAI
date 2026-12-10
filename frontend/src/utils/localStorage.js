@@ -22,6 +22,7 @@ function getStorage() {
 
 export const defaultState = Object.freeze(createDefaultState());
 let storageWarning = null;
+export function setStorageWarning(message) { storageWarning = message; }
 export function getStorageWarning() { return storageWarning; }
 
 /** Return a fresh mutable copy of the initial seed state. */
@@ -29,7 +30,7 @@ export function createDefaultState() {
   return {
     ...cloneState(initialState),
     schemaVersion: 2,
-    parseMetadata: { schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [], previousEndpoints: [], lastDriftCheckAt: null },
+    parseMetadata: { generatedSpec: null, schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [], previousEndpoints: [], lastDriftCheckAt: null },
     draft: null,
     diff: null,
     versions: [],
@@ -59,13 +60,14 @@ export function normalizeState(parsed) {
     specs,
     reviews: Array.isArray(parsed.reviews) ? parsed.reviews : base.reviews,
     parseMetadata: isPlainObject(parsed.parseMetadata) ? {
+      generatedSpec: isPlainObject(parsed.parseMetadata.generatedSpec) ? parsed.parseMetadata.generatedSpec : null,
       schemas: isPlainObject(parsed.parseMetadata.schemas) ? parsed.parseMetadata.schemas : {},
       metrics: isPlainObject(parsed.parseMetadata.metrics) ? parsed.parseMetadata.metrics : null,
       diagnostics: Array.isArray(parsed.parseMetadata.diagnostics) ? parsed.parseMetadata.diagnostics : [],
       orphanedOverlayKeys: Array.isArray(parsed.parseMetadata.orphanedOverlayKeys) ? parsed.parseMetadata.orphanedOverlayKeys : [],
       previousEndpoints: Array.isArray(parsed.parseMetadata.previousEndpoints) ? parsed.parseMetadata.previousEndpoints : [],
       lastDriftCheckAt: typeof parsed.parseMetadata.lastDriftCheckAt === "string" ? parsed.parseMetadata.lastDriftCheckAt : null,
-    } : { schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [], previousEndpoints: [], lastDriftCheckAt: null },
+    } : { generatedSpec: null, schemas: {}, metrics: null, diagnostics: [], orphanedOverlayKeys: [], previousEndpoints: [], lastDriftCheckAt: null },
     draft,
     diff: isPlainObject(parsed.diff) ? parsed.diff : null,
     versions: normalizeVersions(parsed.versions),
@@ -83,7 +85,7 @@ export function loadState() {
 
   try {
     const raw = storage.getItem(STORAGE_KEY);
-    if (!raw) {
+    if (raw == null) {
       return createDefaultState();
     }
     const parsed = JSON.parse(raw);
@@ -95,6 +97,21 @@ export function loadState() {
   }
 }
 
+// Reject recognizable credential values before writing the mirror or workspace index.
+// Schema definitions for auth headers and security schemes remain valid project data.
+export function credentialWarning(value) {
+  const credentials = /\b(?:Bearer|Basic)\s+[A-Za-z0-9_~+/=.-]{5,}|\b(?:github_pat_|gh[pousr]_|sk-|AIza)[A-Za-z0-9_-]{12,}/i;
+  const assignments = /(?:^|[\s{"'])(?:api[_-]?key|authorization|access[_-]?token|password)["']?\s*[:=]\s*["']([^"'\n]{4,})["']/i;
+  function contains(node) {
+    if (typeof node === "string") return credentials.test(node) || assignments.test(node);
+    if (!node || typeof node !== "object") return false;
+    return Object.entries(node).some(([key, item]) =>
+      (typeof item === "string" && /^(authorization|proxy-authorization|api[_-]?key|x-api-key|access[_-]?token|password)$/i.test(key) && item.trim()) ||
+      contains(item));
+  }
+  return contains(value) ? "Possible credential detected. Remove its value before saving this workspace." : null;
+}
+
 /** Persist SpecCraft state to localStorage safely, catching quota/serialization errors. */
 export function saveState(state) {
   const storage = getStorage();
@@ -103,6 +120,12 @@ export function saveState(state) {
   }
 
   try {
+    const credential = credentialWarning(state);
+    if (credential) return { ok: false, error: credential };
+    const raw = storage.getItem(STORAGE_KEY);
+    if (raw !== null && !isPlainObject(JSON.parse(raw))) {
+      throw new Error("Unreadable workspace retained for recovery.");
+    }
     const normalized = normalizeState(state);
     storage.setItem(STORAGE_KEY, JSON.stringify(normalized));
     return { ok: true };

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { synchronizeSpecification } from "../src/utils/specSynchronization.js";
-import { applyDraft, applyImport } from "../src/utils/projectState.js";
+import { applyDraft, applyImport, applyEndpointDocs } from "../src/utils/projectState.js";
 import { createDefaultState, loadState, saveState, STORAGE_KEY, getStorageWarning } from "../src/utils/localStorage.js";
 
 describe("project reliability", () => {
@@ -87,4 +87,27 @@ describe("deliberate source synchronization", () => {
     expect(() => synchronizeSpecification(previous, { paths: { "/a": { get: { operationId: "new" } } } })).toThrow("Ambiguous");
     expect(() => synchronizeSpecification({ paths: { "/a": { get: { parameters: [{ name: "a", description: "Human" }] } } } }, { paths: { "/a": { get: { parameters: [{ name: "b" }] } } } })).toThrow("array");
   });
+});
+
+
+it("retains authored security, raw edits and nested extensions across a source change", () => {
+  const base = { paths: { "/a": { get: { operationId: "a", responses: { "200": { description: "OK" } } } } } };
+  const draft = structuredClone(base);
+  draft.paths["/a"].get.security = [{ oauth: ["read"] }];
+  draft.paths["/a"].get.responses["200"]["x-review"] = { reviewed: true };
+  const generated = structuredClone(base);
+  generated.paths["/a"].get.responses["404"] = { description: "Missing" };
+  const merged = synchronizeSpecification(draft, generated, base);
+  expect(merged.paths["/a"].get.security).toEqual(draft.paths["/a"].get.security);
+  expect(merged.paths["/a"].get.responses["200"]["x-review"]).toEqual({ reviewed: true });
+  expect(merged.paths["/a"].get.responses["404"]).toEqual({ description: "Missing" });
+});
+
+it("binds visual documentation edits to the canonical operation and preserves source revision", () => {
+  let state = applyImport(createDefaultState(), { origin: "snippet", endpoints: [{ method: "GET", path: "/a" }] }, "source");
+  const spec = { paths: { "/a": { get: { responses: { "200": { description: "OK" } } } } } };
+  state = applyDraft(state, { status: "valid", text: JSON.stringify(spec), format: "json" }, spec);
+  const changed = applyEndpointDocs(state, [{ ...state.endpoints[0], description: "Authored" }]);
+  expect(JSON.parse(changed.draft.text).paths["/a"].get.description).toBe("Authored");
+  expect(changed.project.sourceRevision).toBe("source");
 });

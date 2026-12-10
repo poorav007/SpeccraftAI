@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import SpecDiffViewer from "../components/diff/SpecDiffViewer.jsx";
 import { SAMPLE_SHOP_V1, SAMPLE_SHOP_V2 } from "../config/sampleSpecs.js";
-import { compareGithubPr, compareOpenApiSpecs } from "../services/apiClient.js";
+import { compareGithubPr, compareOpenApiSpecs, generateOpenApiSpec, parseSpecification } from "../services/apiClient.js";
 import {
   compareSpecsClientSide,
   computeDiffStats,
@@ -36,6 +36,8 @@ function hashText(text = "") {
  */
 export default function SpecificationDiffPage({
   currentSpec = null,
+  endpoints = [],
+  schemas = {},
   specRevision = 1,
   versions = [],
   onNavigate,
@@ -44,10 +46,10 @@ export default function SpecificationDiffPage({
   onAskAiAboutChange,
 }) {
   const [baselineText, setBaselineText] = useState(() =>
-    savedDiff?.baselineText || JSON.stringify(SAMPLE_SHOP_V1, null, 2)
+    savedDiff?.baselineText ?? ""
   );
   const [targetText, setTargetText] = useState(() =>
-    savedDiff?.targetText || JSON.stringify(currentSpec || SAMPLE_SHOP_V2, null, 2)
+    savedDiff?.targetText ?? (currentSpec ? JSON.stringify(currentSpec, null, 2) : "")
   );
 
   const [loading, setLoading] = useState(false);
@@ -56,6 +58,8 @@ export default function SpecificationDiffPage({
   const sequence = useRef(0);
   function invalidateComparison(nextBaseline, nextTarget) {
     sequence.current += 1;
+    setPrLoading(false);
+    setPrReviewResult(null);
     setLoading(false);
     setLocalDiffReport(null);
     onDiffChange?.({ report: null, baselineText: nextBaseline, targetText: nextTarget });
@@ -74,6 +78,11 @@ export default function SpecificationDiffPage({
   async function handleRunPrCompare(e) {
     e.preventDefault();
     if (!prUrl.trim() || prLoading) return;
+    const request = ++sequence.current;
+    setPrReviewResult(null);
+    setLocalDiffReport(null);
+    onDiffChange?.({ baselineText, targetText, report: null });
+    setLoading(false);
     setPrLoading(true);
     setError(null);
     const res = await compareGithubPr({
@@ -81,6 +90,7 @@ export default function SpecificationDiffPage({
       baseRef: prBaseRef.trim(),
       headRef: prHeadRef.trim(),
     });
+    if (request !== sequence.current) return;
     setPrLoading(false);
     if (!res.ok) {
       setError(res.error || "GitHub PR comparison failed.");
@@ -109,7 +119,8 @@ export default function SpecificationDiffPage({
   async function handleRunDiff(customBaseline, customTarget) {
     const request = ++sequence.current;
     setLocalDiffReport(null);
-    onDiffChange?.(null);
+    setPrLoading(false);
+    setPrReviewResult(null);
     setLoading(true);
     setError(null);
     setIsClientFallback(false);
@@ -117,52 +128,62 @@ export default function SpecificationDiffPage({
     const bText = customBaseline ?? baselineText;
     const tText = customTarget ?? targetText;
 
+    onDiffChange?.({ report: null, baselineText: bText, targetText: tText });
+
     function publish(report) {
       if (request !== sequence.current) return;
       const boundReport = {
         ...report,
-        baselineId: hashText(bText),
-        targetId: hashText(tText),
+        baselineId: report.baseline_id || hashText(bText),
+        targetId: report.target_id || hashText(tText),
         specRevision,
       };
       setLocalDiffReport(boundReport);
       onDiffChange?.({ report: boundReport, baselineText: bText, targetText: tText });
     }
-    let bParsed, tParsed;
     try {
-      bParsed = JSON.parse(bText);
-    } catch {
-      setError("Baseline Spec (S1) contains invalid JSON syntax.");
-      setLoading(false);
-      return;
-    }
-
-    try {
-      tParsed = JSON.parse(tText);
-    } catch {
-      setError("Target Spec (S2) contains invalid JSON syntax.");
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const apiRes = await compareOpenApiSpecs(bParsed, tParsed);
+      if (!bText.trim() || !tText.trim()) throw new Error("Select or paste both comparison inputs.");
+      const parsed = await Promise.all([bText, tText].map(text =>
+        parseSpecification(text, text.trimStart().startsWith("{") ? "json" : "yaml")));
       if (request !== sequence.current) return;
-      if (apiRes.ok && apiRes.report) {
-        publish(apiRes.report);
-      } else {
-        const fallback = compareSpecsClientSide(bParsed, tParsed);
-        publish(fallback);
-        setIsClientFallback(true);
+      const rejected = parsed.findIndex(r => !r.spec || !r.report?.is_valid);
+      if (rejected >= 0) {
+        const result = parsed[rejected];
+        if (result.error?.includes("unavailable")) {
+          const specs = [bText, tText].map(text => JSON.parse(text));
+          if (specs.some(spec => !spec?.openapi?.startsWith("3.0.") || !spec.paths)) throw new Error("Offline comparison requires OpenAPI 3.0 JSON.");
+          const fallback = compareSpecsClientSide(...specs);
+          publish({ ...fallback, partial: true, coverage_notes: ["Limited offline comparison. Inputs and nested contracts require online verification."] });
+          setIsClientFallback(true);
+          return;
+        }
+        throw new Error((rejected === 0 ? "Baseline: " : "Target: ") + (result.error || result.report?.errors?.[0]?.message || "Invalid OpenAPI document."));
       }
-    } catch {
-      if (request !== sequence.current) return;
-      const fallback = compareSpecsClientSide(bParsed, tParsed);
-      publish(fallback);
-      setIsClientFallback(true);
+      const response = await compareOpenApiSpecs(parsed[0].spec, parsed[1].spec);
+      if (!response.ok) throw new Error(response.error);
+      publish(response.report);
+    } catch (err) {
+      if (request === sequence.current) setError(err.message);
     } finally {
       if (request === sequence.current) setLoading(false);
     }
+  }
+
+  async function compareSource() {
+    const request = ++sequence.current;
+    setLoading(true);
+    setError(null);
+    const generated = await generateOpenApiSpec({ extraction_result: { endpoints, schemas }, ...currentSpec.info, format: "json" });
+    if (request !== sequence.current) return;
+    if (!generated.ok) {
+      setLoading(false);
+      return setError(generated.error);
+    }
+    const baseline = JSON.stringify(currentSpec, null, 2);
+    const target = JSON.stringify(generated.spec, null, 2);
+    setBaselineText(baseline);
+    setTargetText(target);
+    handleRunDiff(baseline, target);
   }
 
   function handleLoadPreset() {
@@ -199,6 +220,7 @@ export default function SpecificationDiffPage({
         </div>
 
         <div className="d-flex align-items-center gap-2 flex-wrap">
+          {currentSpec && endpoints.length > 0 && <button className="btn btn-sm btn-outline-secondary" disabled={loading || prLoading} onClick={compareSource}>Compare specification with extracted source</button>}
           {onNavigate && (
             <button
               type="button"
@@ -222,12 +244,12 @@ export default function SpecificationDiffPage({
       </div>
 
       {/* Offline Fallback Banner */}
-      {isClientFallback && (
+      {(isClientFallback || diffReport?.partial) && (
         <div className="alert alert-info py-2 px-3 small d-flex align-items-center justify-content-between mb-3">
           <span className="d-flex align-items-center gap-2">
             <Info size={14} aria-hidden="true" />
             <span>
-              <strong>Client Comparator Active:</strong> Computed deterministic diff in-browser.
+              <strong>Client Comparator Active:</strong> Partial offline comparison. Full contract coverage requires the backend.
             </span>
           </span>
           <span className="badge bg-info-subtle text-info border border-info-subtle">Local Fallback</span>
@@ -286,7 +308,7 @@ export default function SpecificationDiffPage({
                 className="form-control form-control-sm font-monospace"
                 placeholder="https://github.com/owner/repo/pull/123"
                 value={prUrl}
-                onChange={(e) => setPrUrl(e.target.value)}
+                onChange={(e) => { setPrUrl(e.target.value); invalidateComparison(baselineText, targetText); }}
               />
             </div>
             <div className="col-6 col-md-2">
@@ -299,7 +321,7 @@ export default function SpecificationDiffPage({
                 className="form-control form-control-sm font-monospace"
                 placeholder="main"
                 value={prBaseRef}
-                onChange={(e) => setPrBaseRef(e.target.value)}
+                onChange={(e) => { setPrBaseRef(e.target.value); invalidateComparison(baselineText, targetText); }}
               />
             </div>
             <div className="col-6 col-md-2">
@@ -312,7 +334,7 @@ export default function SpecificationDiffPage({
                 className="form-control form-control-sm font-monospace"
                 placeholder="feature-branch"
                 value={prHeadRef}
-                onChange={(e) => setPrHeadRef(e.target.value)}
+                onChange={(e) => { setPrHeadRef(e.target.value); invalidateComparison(baselineText, targetText); }}
               />
             </div>
             <div className="col-12 col-md-2">
@@ -367,7 +389,7 @@ export default function SpecificationDiffPage({
             <SlidersHorizontal size={14} aria-hidden="true" />
             <span>Specification Inputs (Baseline S1 vs Target S2)</span>
           </span>
-          <span className="text-muted">Click to expand &amp; edit JSON</span>
+          <span className="text-muted">Click to expand &amp; edit JSON or YAML</span>
         </summary>
         <div className="p-3 border-top">
           <div className="row g-3">
@@ -416,7 +438,7 @@ export default function SpecificationDiffPage({
                 rows={8}
                 value={baselineText}
                 onChange={(e) => { setBaselineText(e.target.value); invalidateComparison(e.target.value, targetText); }}
-                placeholder="Paste baseline OpenAPI 3.0 JSON here..."
+                placeholder="Paste baseline OpenAPI 3.0 JSON or YAML here..."
                 spellCheck={false}
               />
             </div>
@@ -449,7 +471,7 @@ export default function SpecificationDiffPage({
                       ))}
                     </select>
                   )}
-                  <span className="badge bg-secondary border small">JSON</span>
+                  <span className="badge bg-secondary border small">JSON / YAML</span>
                 </div>
               </div>
               <textarea
@@ -458,7 +480,7 @@ export default function SpecificationDiffPage({
                 rows={8}
                 value={targetText}
                 onChange={(e) => { setTargetText(e.target.value); invalidateComparison(baselineText, e.target.value); }}
-                placeholder="Paste target OpenAPI 3.0 JSON here..."
+                placeholder="Paste target OpenAPI 3.0 JSON or YAML here..."
                 spellCheck={false}
               />
             </div>
@@ -469,7 +491,7 @@ export default function SpecificationDiffPage({
               type="button"
               className="btn btn-primary btn-sm px-4"
               onClick={() => handleRunDiff()}
-              disabled={loading}
+              disabled={loading || !baselineText.trim() || !targetText.trim()}
             >
               {loading ? (
                 <>
@@ -541,7 +563,7 @@ export default function SpecificationDiffPage({
               </span>
             </div>
             <div className="text-muted small mt-2 font-monospace">
-              v{diffReport?.baseline_version || "1.0"} → v{diffReport?.target_version || "2.0"}
+              {diffReport ? "Baseline " + diffReport.baselineId?.slice(0, 10) + " → target " + diffReport.targetId?.slice(0, 10) : "Select two revisions"}
             </div>
           </div>
         </div>
@@ -607,11 +629,12 @@ export default function SpecificationDiffPage({
       </div>
 
       {/* Main Diff Viewer + Cards */}
-      <SpecDiffViewer
+      {diffReport && <SpecDiffViewer
+        key={diffReport.baselineId + ":" + diffReport.targetId}
         changes={filteredChanges}
         diffReport={diffReport}
         onAskAiAboutChange={onAskAiAboutChange}
-      />
+      />}
     </div>
   );
 }

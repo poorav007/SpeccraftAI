@@ -8,12 +8,12 @@ deterministically classifies each change.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 import yaml
 
 from speccraft.models import (
-    ChangeSeverity,
     ChangeType,
     DiffChangeRecord,
     DiffReport,
@@ -21,44 +21,65 @@ from speccraft.models import (
 )
 
 
-def _resolve_schema(
-    schema: Any,
-    root_spec: Dict[str, Any],
-    seen: Optional[Set[str]] = None,
-) -> Tuple[Dict[str, Any], Optional[str]]:
-    """Resolve local `#/components/schemas/...` refs and detect unsupported external/polymorphic schemas."""
-    if not isinstance(schema, dict):
-        return {}, None
-    seen_refs = set(seen or set())
-    ref = schema.get("$ref")
-    if isinstance(ref, str):
-        if ref.startswith("#/components/schemas/"):
-            name = ref.split("/")[-1]
-            if name in seen_refs:
-                return {}, f"Recursive $ref '{ref}' cannot be expanded deterministically."
-            seen_refs.add(name)
-            target = ((root_spec.get("components") or {}).get("schemas") or {}).get(name)
-            if isinstance(target, dict):
-                return _resolve_schema(target, root_spec, seen_refs)
-            return {}, f"Unresolved schema reference '{ref}'."
-        return {}, f"External or non-component $ref '{ref}' is outside local schema diff coverage."
-
-    for poly_key in ("allOf", "oneOf", "anyOf"):
-        if poly_key in schema:
-            return schema, f"Schema uses '{poly_key}' composition; nested rules may require manual review."
-    return schema, None
+ABSENT = object()
+METHODS = {"get", "post", "put", "delete", "patch", "options", "head", "trace"}
 
 
-def _extract_json_schema(op_section: Any, root_spec: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str]]:
-    if not isinstance(op_section, dict):
-        return {}, None
-    content = op_section.get("content")
-    if not isinstance(content, dict):
-        return {}, None
-    media = content.get("application/json") or next(iter(content.values()), None)
-    if not isinstance(media, dict):
-        return {}, None
-    return _resolve_schema(media.get("schema"), root_spec)
+def encoded(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def fingerprint(value):
+    return hashlib.sha256(encoded(value).encode()).hexdigest()
+
+
+def pointer(parts):
+    return "".join("/" + str(k).replace("~", "~0").replace("/", "~1") for k in parts)
+
+
+def evidence(value):
+    return {"present": False} if value is ABSENT else {"present": True, "value": value}
+
+
+def check_budget(document):
+    # Bound traversal before hashing, including YAML alias expansion.
+    stack, count = [(document, 0)], 0
+    while stack:
+        node, depth = stack.pop()
+        count += 1
+        if depth > 64 or count > 100000:
+            raise ValueError("Document exceeds comparison depth or node limit.")
+        if isinstance(node, (list, dict)):
+            stack.extend((v, depth + 1) for v in (node.values() if isinstance(node, dict) else node))
+
+
+def reference_usage(spec, operations):
+    """Index local component use by operation and input/output direction."""
+    uses = {}
+    visits = 0
+    for (path, method), op in operations.items():
+        label = f"{method.upper()} {path}"
+        seen = set()
+        work = [(op.get("parameters"), "request"), (op.get("requestBody"), "request"),
+                (spec["paths"][path].get("parameters"), "request"), (op.get("responses"), "response")]
+        while work:
+            node, direction = work.pop()
+            visits += 1
+            if visits > 250000:
+                raise ValueError("Component usage exceeds comparison budget.")
+            if isinstance(node, list):
+                work.extend((v, direction) for v in node)
+            elif isinstance(node, dict):
+                ref = node.get("$ref")
+                if isinstance(ref, str) and ref.startswith("#/") and (ref, direction) not in seen:
+                    seen.add((ref, direction))
+                    uses.setdefault(ref[1:], set()).add((label, direction))
+                    target = spec
+                    for part in ref[2:].split("/"):
+                        target = target.get(part.replace("~1", "/").replace("~0", "~")) if isinstance(target, dict) else None
+                    work.append((target, direction))
+                work.extend((v, direction) for k, v in node.items() if k not in {"example", "examples"})
+    return uses
 
 
 class SpecDiffEngine:
@@ -118,635 +139,175 @@ class SpecDiffEngine:
         baseline = self._parse_spec_input(baseline_input)
         target = self._parse_spec_input(target_input)
 
-        baseline_ops = self._normalize_operations(baseline)
-        target_ops = self._normalize_operations(target)
+        for spec in (baseline, target):
+            check_budget(spec)
+            if not isinstance(spec, dict) or not str(spec.get("openapi", "")).startswith("3.0.") or not isinstance(spec.get("paths"), dict):
+                raise ValueError("Comparison requires two OpenAPI 3.0 documents with paths.")
+        old_id, new_id = fingerprint(baseline), fingerprint(target)
+        before, after = self._normalize_operations(baseline), self._normalize_operations(target)
+        uses = reference_usage(baseline, before)
+        for key, items in reference_usage(target, after).items():
+            uses.setdefault(key, set()).update(items)
+        changes = []
 
-        baseline_keys: Set[Tuple[str, str]] = set(baseline_ops.keys())
-        target_keys: Set[Tuple[str, str]] = set(target_ops.keys())
+        def emit(parts, old, new, category, severity, reason, operations, old_parts=None):
+            if len(changes) >= 5000:
+                raise ValueError("Change count exceeds comparison limit.")
+            location = pointer(parts)
+            operation = sorted(operations)
+            method, path = operation[0].split(" ", 1) if operation else ("", "")
+            details = {"previous": evidence(old), "current": evidence(new),
+                       "baseline_pointer": pointer(old_parts or parts), "target_pointer": location}
+            changes.append(DiffChangeRecord(
+                id=fingerprint([old_id, new_id, location, details, category]),
+                change_type=category, path=path, method=method.lower(), affected_operations=operation,
+                is_breaking=severity == "breaking", severity=severity, description=reason,
+                location=location, details=details))
 
-        changes: List[DiffChangeRecord] = []
-        coverage_notes: Set[str] = {
-            "Deterministic checks cover operations, parameters, request/response schemas, enums, security, and docs."
-        }
-        added_endpoints = 0
-        removed_endpoints = 0
-        modified_endpoints = 0
+        def walk(old, new, parts, kind, category, operations, directions, old_parts=None):
+            old_parts = parts if old_parts is None else old_parts
+            if old is not ABSENT and new is not ABSENT and encoded(old) == encoded(new):
+                return
+            def record(severity, reason, change_type=category):
+                emit(parts, old, new, change_type, severity, reason, operations, old_parts)
+            def child(left, right, key, child_kind="unknown", cat=category, old_key=None):
+                walk(left, right, parts + [key], child_kind, cat, operations, directions,
+                     old_parts + [key if old_key is None else old_key])
+            if kind == "docs" and isinstance(old, dict) and isinstance(new, dict):
+                for key in sorted(old.keys() | new.keys()):
+                    child(old.get(key, ABSENT), new.get(key, ABSENT), key, "docs")
+                return
+            if kind == "docs":
+                return record("documentation_only", "Authored documentation changed.", ChangeType.METADATA_MODIFIED)
+            if kind == "security":
+                return record("potentially_breaking", "Security requirements changed. Review authorization alternatives.", ChangeType.SECURITY_MODIFIED)
+            if kind == "parameters" and all(isinstance(v, list) or v is ABSENT for v in (old, new)):
+                def index(params):
+                    return {(p.get("in"), p.get("name", p.get("$ref"))): (idx, p) for idx, p in enumerate(params)}
+                left = index([] if old is ABSENT else old)
+                right = index([] if new is ABSENT else new)
+                for key in sorted(left.keys() | right.keys(), key=str):
+                    i, o = left.get(key, (None, ABSENT))
+                    j, n = right.get(key, (None, ABSENT))
+                    child(o, n, j if j is not None else i, "parameter", ChangeType.PARAMETER_MODIFIED, i)
+                return
+            if kind in {"required", "enum"} and all(isinstance(v, list) or v is ABSENT for v in (old, new)):
+                left = {encoded(v) for v in old} if old is not ABSENT else set()
+                right = {encoded(v) for v in new} if new is not ABSENT else set()
+                if left == right and old is not ABSENT and new is not ABSENT:
+                    return
+                if (kind == "required" or (old is not ABSENT and new is not ABSENT)) and (left or right):
+                    for member in sorted(left ^ right):
+                        added = member in right
+                        values = new if added else old
+                        idx = next(i for i, v in enumerate(values) if encoded(v) == member)
+                        restricts_input = added if kind == "required" else not added
+                        breaks = ("request" in directions and restricts_input) or ("response" in directions and not restricts_input)
+                        emit(parts + [idx], ABSENT if added else values[idx], values[idx] if added else ABSENT,
+                             category, ("breaking" if breaks else "non_breaking") if directions else "unknown",
+                             f"{kind} member {member} {'added' if added else 'removed'}.", operations, old_parts + [idx])
+                    return
+                if kind == "enum":
+                    restrictive = bool(left - right) if old is not ABSENT and new is not ABSENT else old is ABSENT
+                    relaxed = bool(right - left) if old is not ABSENT and new is not ABSENT else new is ABSENT
+                else:
+                    restrictive, relaxed = bool(right - left), bool(left - right)
+                breaks = ("request" in directions and restrictive) or ("response" in directions and relaxed)
+                return record(("breaking" if breaks else "non_breaking") if directions else "unknown",
+                              f"{kind} changed for {', '.join(sorted(directions)) or 'unbound schema'}.")
+            if kind == "parameter" and (old is ABSENT or new is ABSENT):
+                param = new if old is ABSENT else old
+                added = old is ABSENT
+                required = param.get("required") or param.get("in") == "path"
+                severity = "unknown" if "$ref" in param else ("breaking" if added and required else "non_breaking" if added else "potentially_breaking")
+                return record(severity, f"Parameter {param.get('name', 'reference')} was {'added' if added else 'removed'}.",
+                              ChangeType.PARAMETER_ADDED if added else ChangeType.PARAMETER_REMOVED)
+            if kind == "response" and (old is ABSENT or new is ABSENT):
+                return record("breaking" if new is ABSENT else "potentially_breaking", "Response status coverage changed.",
+                              ChangeType.RESPONSE_CODE_REMOVED if new is ABSENT else ChangeType.RESPONSE_CODE_ADDED)
+            if kind == "body" and (old is ABSENT or new is ABSENT):
+                return record("breaking" if new is not ABSENT and new.get("required") else "potentially_breaking", "Request body coverage changed.")
+            if kind == "media" and (old is ABSENT or new is ABSENT):
+                return record("breaking" if new is ABSENT else "non_breaking" if directions == {"request"} else "potentially_breaking",
+                              "Supported media type changed.")
+            if kind == "type" and old is not ABSENT and new is not ABSENT:
+                return record("breaking", f"Schema type changed from {old} to {new}.")
+            if kind == "required_flag":
+                return record("breaking" if new is True else "non_breaking", "Required input flag changed.")
+            if kind == "schema" and parts[-2:-1] == ["properties"] and (old is ABSENT or new is ABSENT):
+                return record("potentially_breaking" if new is ABSENT else "non_breaking", "Schema property membership changed.")
+            if kind in {"responses", "content", "properties"} and (old is ABSENT or new is ABSENT):
+                old = {} if old is ABSENT else old
+                new = {} if new is ABSENT else new
+            if kind == "unknown" or not isinstance(old, dict) or not isinstance(new, dict):
+                return record("unknown", f"Review changed {parts[-1]} at {pointer(parts)}.")
+            for key in sorted(old.keys() | new.keys()):
+                cat = category
+                if kind == "properties":
+                    sub = "schema"
+                elif kind == "responses":
+                    sub, cat = "response", ChangeType.RESPONSE_MODIFIED
+                elif kind == "content":
+                    sub = "media"
+                elif key in {"description", "summary", "tags", "example", "examples", "externalDocs"}:
+                    sub = "docs"
+                elif key == "security":
+                    sub = "security"
+                elif key == "parameters":
+                    sub = "parameters"
+                elif key == "requestBody":
+                    sub, cat = "body", ChangeType.REQUEST_BODY_MODIFIED
+                elif key == "responses":
+                    sub = "responses"
+                elif key == "required" and kind in {"body", "parameter"}:
+                    sub = "required_flag"
+                elif key in {"items", "additionalProperties", "schema"}:
+                    sub = "schema"
+                elif key in {"properties", "content", "required", "enum", "type"}:
+                    sub = key
+                else:
+                    sub = "unknown"
+                next_dirs = {"request"} if kind == "operation" and key in {"parameters", "requestBody"} else {"response"} if kind == "operation" and key == "responses" else directions
+                walk(old.get(key, ABSENT), new.get(key, ABSENT), parts + [key], sub, cat, operations, next_dirs, old_parts + [key])
 
-        # 1. Removed Endpoints (Present in S1, missing from S2 -> BREAKING)
-        removed_keys = sorted(baseline_keys - target_keys)
-        for path, method in removed_keys:
-            removed_endpoints += 1
-            op = baseline_ops[(path, method)]
-            op_id = op.get("operationId") or f"{method}_{path}"
-            changes.append(
-                DiffChangeRecord(
-                    change_type=ChangeType.ENDPOINT_REMOVED,
-                    path=path,
-                    method=method,
-                    is_breaking=True,
-                    severity="breaking",
-                    description=f"Endpoint '{method.upper()} {path}' was removed from the API.",
-                    location=f"paths.{path}.{method}",
-                    details={
-                        "operation_id": op_id,
-                        "summary": op.get("summary", ""),
-                    },
-                )
-            )
-
-        # 2. Added Endpoints (Missing from S1, present in S2 -> NON-BREAKING)
-        added_keys = sorted(target_keys - baseline_keys)
-        for path, method in added_keys:
-            added_endpoints += 1
-            op = target_ops[(path, method)]
-            op_id = op.get("operationId") or f"{method}_{path}"
-            changes.append(
-                DiffChangeRecord(
-                    change_type=ChangeType.ENDPOINT_ADDED,
-                    path=path,
-                    method=method,
-                    is_breaking=False,
-                    severity="non_breaking",
-                    description=f"New endpoint '{method.upper()} {path}' was added to the API.",
-                    location=f"paths.{path}.{method}",
-                    details={
-                        "operation_id": op_id,
-                        "summary": op.get("summary", ""),
-                    },
-                )
-            )
-
-        # 3. Modified Endpoints (Present in both S1 and S2)
-        shared_keys = sorted(baseline_keys & target_keys)
-        for path, method in shared_keys:
-            b_op = baseline_ops[(path, method)]
-            t_op = target_ops[(path, method)]
-
-            endpoint_changes, notes = self._compare_operation(
-                path, method, b_op, t_op, baseline, target
-            )
-            coverage_notes.update(notes)
-            if endpoint_changes:
-                modified_endpoints += 1
-                changes.extend(endpoint_changes)
-
-        # Compute summary
-        breaking_count = sum(1 for c in changes if c.is_breaking)
-        potentially_breaking_count = sum(
-            1 for c in changes if c.severity == "potentially_breaking"
-        )
-        documentation_count = sum(
-            1 for c in changes if c.severity == "documentation_only"
-        )
-        unknown_count = sum(1 for c in changes if c.severity == "unknown")
-        non_breaking_count = len(changes) - breaking_count
-
-        summary = DiffSummary(
-            total_changes=len(changes),
-            breaking_changes=breaking_count,
-            potentially_breaking_changes=potentially_breaking_count,
-            non_breaking_changes=non_breaking_count,
-            documentation_changes=documentation_count,
-            unknown_changes=unknown_count,
-            added_endpoints=added_endpoints,
-            removed_endpoints=removed_endpoints,
-            modified_endpoints=modified_endpoints,
-        )
-
-        return DiffReport(
-            summary=summary,
-            changes=changes,
-            coverage_notes=sorted(coverage_notes),
-        )
-
-    def _compare_operation(
-        self,
-        path: str,
-        method: str,
-        b_op: Dict[str, Any],
-        t_op: Dict[str, Any],
-        baseline_spec: Dict[str, Any],
-        target_spec: Dict[str, Any],
-    ) -> Tuple[List[DiffChangeRecord], Set[str]]:
-        """Deep comparison between two versions of the same operation."""
-        changes: List[DiffChangeRecord] = []
-        notes: Set[str] = set()
-
-        changes.extend(self._compare_parameters(path, method, b_op, t_op))
-        req_changes, req_notes = self._compare_request_body(
-            path, method, b_op, t_op, baseline_spec, target_spec
-        )
-        changes.extend(req_changes)
-        notes.update(req_notes)
-
-        resp_changes, resp_notes = self._compare_responses(
-            path, method, b_op, t_op, baseline_spec, target_spec
-        )
-        changes.extend(resp_changes)
-        notes.update(resp_notes)
-
-        changes.extend(self._compare_security(path, method, b_op, t_op))
-        changes.extend(self._compare_metadata(path, method, b_op, t_op))
-
-        return changes, notes
-
-    def _compare_parameters(
-        self,
-        path: str,
-        method: str,
-        b_op: Dict[str, Any],
-        t_op: Dict[str, Any],
-    ) -> List[DiffChangeRecord]:
-        """Compare parameter sets of an operation (direction-aware tightening vs loosening)."""
-        changes: List[DiffChangeRecord] = []
-
-        b_params = {
-            (p.get("name"), p.get("in", "query")): p
-            for p in b_op.get("parameters", [])
-            if isinstance(p, dict) and p.get("name")
-        }
-        t_params = {
-            (p.get("name"), p.get("in", "query")): p
-            for p in t_op.get("parameters", [])
-            if isinstance(p, dict) and p.get("name")
-        }
-
-        b_keys = set(b_params.keys())
-        t_keys = set(t_params.keys())
-
-        for name, loc in sorted(b_keys - t_keys):
-            p = b_params[(name, loc)]
-            was_required = p.get("required", False) or loc == "path"
-            changes.append(
-                DiffChangeRecord(
-                    change_type=ChangeType.PARAMETER_REMOVED,
-                    path=path,
-                    method=method,
-                    is_breaking=was_required,
-                    severity="breaking" if was_required else "non_breaking",
-                    description=f"Parameter '{name}' in {loc} was removed.",
-                    location=f"paths.{path}.{method}.parameters.{name}",
-                    details={"name": name, "in": loc, "was_required": was_required},
-                )
-            )
-
-        for name, loc in sorted(t_keys - b_keys):
-            p = t_params[(name, loc)]
-            is_required = p.get("required", False) or loc == "path"
-            changes.append(
-                DiffChangeRecord(
-                    change_type=ChangeType.PARAMETER_ADDED,
-                    path=path,
-                    method=method,
-                    is_breaking=is_required,
-                    severity="breaking" if is_required else "non_breaking",
-                    description=(
-                        f"New required parameter '{name}' in {loc} was added."
-                        if is_required
-                        else f"New optional parameter '{name}' in {loc} was added."
-                    ),
-                    location=f"paths.{path}.{method}.parameters.{name}",
-                    details={"name": name, "in": loc, "is_required": is_required},
-                )
-            )
-
-        for name, loc in sorted(b_keys & t_keys):
-            b_p = b_params[(name, loc)]
-            t_p = t_params[(name, loc)]
-
-            b_req = b_p.get("required", False) or loc == "path"
-            t_req = t_p.get("required", False) or loc == "path"
-            if not b_req and t_req:
-                changes.append(
-                    DiffChangeRecord(
-                        change_type=ChangeType.PARAMETER_MODIFIED,
-                        path=path,
-                        method=method,
-                        is_breaking=True,
-                        severity="breaking",
-                        description=f"Parameter '{name}' in {loc} changed from optional to required.",
-                        location=f"paths.{path}.{method}.parameters.{name}.required",
-                        details={"name": name, "in": loc, "previous": False, "current": True},
-                    )
-                )
-
-            b_schema = b_p.get("schema") or {}
-            t_schema = t_p.get("schema") or {}
-            b_type = b_schema.get("type")
-            t_type = t_schema.get("type")
-            if b_type and t_type and b_type != t_type:
-                changes.append(
-                    DiffChangeRecord(
-                        change_type=ChangeType.PARAMETER_MODIFIED,
-                        path=path,
-                        method=method,
-                        is_breaking=True,
-                        severity="breaking",
-                        description=f"Parameter '{name}' in {loc} changed type from '{b_type}' to '{t_type}'.",
-                        location=f"paths.{path}.{method}.parameters.{name}.schema.type",
-                        details={"name": name, "in": loc, "previous_type": b_type, "current_type": t_type},
-                    )
-                )
-
-            b_enum = b_schema.get("enum")
-            t_enum = t_schema.get("enum")
-            if isinstance(b_enum, list) and isinstance(t_enum, list):
-                removed_vals = [v for v in b_enum if v not in t_enum]
-                added_vals = [v for v in t_enum if v not in b_enum]
-                if removed_vals:
-                    changes.append(
-                        DiffChangeRecord(
-                            change_type=ChangeType.PARAMETER_MODIFIED,
-                            path=path,
-                            method=method,
-                            is_breaking=True,
-                            severity="breaking",
-                            description=f"Request parameter '{name}' removed allowed enum value(s): {removed_vals}.",
-                            location=f"paths.{path}.{method}.parameters.{name}.schema.enum",
-                            details={"previous": b_enum, "current": t_enum, "removed": removed_vals},
-                        )
-                    )
-                elif added_vals:
-                    changes.append(
-                        DiffChangeRecord(
-                            change_type=ChangeType.PARAMETER_MODIFIED,
-                            path=path,
-                            method=method,
-                            is_breaking=False,
-                            severity="non_breaking",
-                            description=f"Request parameter '{name}' widened enum with value(s): {added_vals}.",
-                            location=f"paths.{path}.{method}.parameters.{name}.schema.enum",
-                            details={"previous": b_enum, "current": t_enum, "added": added_vals},
-                        )
-                    )
-
-            if (b_p.get("description") or "") != (t_p.get("description") or ""):
-                changes.append(
-                    DiffChangeRecord(
-                        change_type=ChangeType.METADATA_MODIFIED,
-                        path=path,
-                        method=method,
-                        is_breaking=False,
-                        severity="documentation_only",
-                        description=f"Documentation updated for parameter '{name}' in {loc}.",
-                        location=f"paths.{path}.{method}.parameters.{name}.description",
-                        details={
-                            "previous": b_p.get("description") or "",
-                            "current": t_p.get("description") or "",
-                        },
-                    )
-                )
-
-        return changes
-
-    def _compare_request_body(
-        self,
-        path: str,
-        method: str,
-        b_op: Dict[str, Any],
-        t_op: Dict[str, Any],
-        baseline_spec: Dict[str, Any],
-        target_spec: Dict[str, Any],
-    ) -> Tuple[List[DiffChangeRecord], Set[str]]:
-        """Compare request bodies and local request schema properties."""
-        changes: List[DiffChangeRecord] = []
-        notes: Set[str] = set()
-
-        b_body = b_op.get("requestBody")
-        t_body = t_op.get("requestBody")
-
-        if not b_body and t_body:
-            is_req = bool(t_body.get("required", False))
-            changes.append(
-                DiffChangeRecord(
-                    change_type=ChangeType.REQUEST_BODY_MODIFIED,
-                    path=path,
-                    method=method,
-                    is_breaking=is_req,
-                    severity="breaking" if is_req else "non_breaking",
-                    description=(
-                        f"Mandatory request body added to '{method.upper()} {path}'."
-                        if is_req
-                        else f"Optional request body added to '{method.upper()} {path}'."
-                    ),
-                    location=f"paths.{path}.{method}.requestBody",
-                    details={"is_required": is_req},
-                )
-            )
-            return changes, notes
-
-        if b_body and not t_body:
-            changes.append(
-                DiffChangeRecord(
-                    change_type=ChangeType.REQUEST_BODY_MODIFIED,
-                    path=path,
-                    method=method,
-                    is_breaking=False,
-                    severity="non_breaking",
-                    description=f"Request body removed from '{method.upper()} {path}'.",
-                    location=f"paths.{path}.{method}.requestBody",
-                )
-            )
-            return changes, notes
-
-        if b_body and t_body:
-            b_req = bool(b_body.get("required", False))
-            t_req = bool(t_body.get("required", False))
-            if not b_req and t_req:
-                changes.append(
-                    DiffChangeRecord(
-                        change_type=ChangeType.REQUEST_BODY_MODIFIED,
-                        path=path,
-                        method=method,
-                        is_breaking=True,
-                        severity="breaking",
-                        description=f"Request body on '{method.upper()} {path}' changed from optional to required.",
-                        location=f"paths.{path}.{method}.requestBody.required",
-                        details={"previous": False, "current": True},
-                    )
-                )
-
-            b_schema, b_note = _extract_json_schema(b_body, baseline_spec)
-            t_schema, t_note = _extract_json_schema(t_body, target_spec)
-            for note in (b_note, t_note):
-                if note:
-                    notes.add(note)
-                    changes.append(
-                        DiffChangeRecord(
-                            change_type=ChangeType.UNKNOWN_CONSTRUCT,
-                            path=path,
-                            method=method,
-                            is_breaking=False,
-                            severity="unknown",
-                            description=f"Request body schema on '{method.upper()} {path}': {note}",
-                            location=f"paths.{path}.{method}.requestBody.content",
-                        )
-                    )
-
-            b_props = b_schema.get("properties") if isinstance(b_schema.get("properties"), dict) else {}
-            t_props = t_schema.get("properties") if isinstance(t_schema.get("properties"), dict) else {}
-            b_required = set(b_schema.get("required") or [])
-            t_required = set(t_schema.get("required") or [])
-
-            for prop in sorted(set(t_props) - set(b_props)):
-                is_req_prop = prop in t_required
-                changes.append(
-                    DiffChangeRecord(
-                        change_type=ChangeType.REQUEST_BODY_MODIFIED,
-                        path=path,
-                        method=method,
-                        is_breaking=is_req_prop,
-                        severity="breaking" if is_req_prop else "non_breaking",
-                        description=(
-                            f"Required request body property '{prop}' added to '{method.upper()} {path}'."
-                            if is_req_prop
-                            else f"Optional request body property '{prop}' added to '{method.upper()} {path}'."
-                        ),
-                        location=f"paths.{path}.{method}.requestBody.schema.properties.{prop}",
-                        details={"property": prop, "is_required": is_req_prop},
-                    )
-                )
-
-            for prop in sorted(set(b_props) & set(t_props)):
-                b_pt = (b_props[prop] or {}).get("type")
-                t_pt = (t_props[prop] or {}).get("type")
-                if b_pt and t_pt and b_pt != t_pt:
-                    changes.append(
-                        DiffChangeRecord(
-                            change_type=ChangeType.REQUEST_BODY_MODIFIED,
-                            path=path,
-                            method=method,
-                            is_breaking=True,
-                            severity="breaking",
-                            description=f"Request body property '{prop}' changed type from '{b_pt}' to '{t_pt}'.",
-                            location=f"paths.{path}.{method}.requestBody.schema.properties.{prop}.type",
-                            details={"previous_type": b_pt, "current_type": t_pt},
-                        )
-                    )
-                elif prop not in b_required and prop in t_required:
-                    changes.append(
-                        DiffChangeRecord(
-                            change_type=ChangeType.REQUEST_BODY_MODIFIED,
-                            path=path,
-                            method=method,
-                            is_breaking=True,
-                            severity="breaking",
-                            description=f"Request body property '{prop}' became required.",
-                            location=f"paths.{path}.{method}.requestBody.schema.required",
-                            details={"previous": False, "current": True},
-                        )
-                    )
-
-        return changes, notes
-
-    def _compare_responses(
-        self,
-        path: str,
-        method: str,
-        b_op: Dict[str, Any],
-        t_op: Dict[str, Any],
-        baseline_spec: Dict[str, Any],
-        target_spec: Dict[str, Any],
-    ) -> Tuple[List[DiffChangeRecord], Set[str]]:
-        """Compare response status codes and local response schemas."""
-        changes: List[DiffChangeRecord] = []
-        notes: Set[str] = set()
-
-        b_resps = b_op.get("responses", {})
-        t_resps = t_op.get("responses", {})
-
-        b_codes = set(str(k) for k in b_resps.keys()) if isinstance(b_resps, dict) else set()
-        t_codes = set(str(k) for k in t_resps.keys()) if isinstance(t_resps, dict) else set()
-
-        for code in sorted(b_codes - t_codes):
-            is_breaking = code.startswith("2")
-            changes.append(
-                DiffChangeRecord(
-                    change_type=ChangeType.RESPONSE_CODE_REMOVED,
-                    path=path,
-                    method=method,
-                    is_breaking=is_breaking,
-                    severity="breaking" if is_breaking else "non_breaking",
-                    description=f"Response status code '{code}' was removed from '{method.upper()} {path}'.",
-                    location=f"paths.{path}.{method}.responses.{code}",
-                    details={"status_code": code, "is_success_code": is_breaking},
-                )
-            )
-
-        for code in sorted(t_codes - b_codes):
-            changes.append(
-                DiffChangeRecord(
-                    change_type=ChangeType.RESPONSE_CODE_ADDED,
-                    path=path,
-                    method=method,
-                    is_breaking=False,
-                    severity="non_breaking",
-                    description=f"New response status code '{code}' added to '{method.upper()} {path}'.",
-                    location=f"paths.{path}.{method}.responses.{code}",
-                    details={"status_code": code},
-                )
-            )
-
-        for code in sorted(b_codes & t_codes):
-            b_schema, b_note = _extract_json_schema(b_resps[code], baseline_spec)
-            t_schema, t_note = _extract_json_schema(t_resps[code], target_spec)
-            for note in (b_note, t_note):
-                if note:
-                    notes.add(note)
-                    changes.append(
-                        DiffChangeRecord(
-                            change_type=ChangeType.UNKNOWN_CONSTRUCT,
-                            path=path,
-                            method=method,
-                            is_breaking=False,
-                            severity="unknown",
-                            description=f"Response {code} schema on '{method.upper()} {path}': {note}",
-                            location=f"paths.{path}.{method}.responses.{code}.content",
-                        )
-                    )
-
-            b_props = b_schema.get("properties") if isinstance(b_schema.get("properties"), dict) else {}
-            t_props = t_schema.get("properties") if isinstance(t_schema.get("properties"), dict) else {}
-
-            for prop in sorted(set(b_props) - set(t_props)):
-                is_success = code.startswith("2")
-                changes.append(
-                    DiffChangeRecord(
-                        change_type=ChangeType.RESPONSE_MODIFIED,
-                        path=path,
-                        method=method,
-                        is_breaking=is_success,
-                        severity="breaking" if is_success else "potentially_breaking",
-                        description=f"Response {code} property '{prop}' was removed from '{method.upper()} {path}'.",
-                        location=f"paths.{path}.{method}.responses.{code}.schema.properties.{prop}",
-                        details={"status_code": code, "property": prop},
-                    )
-                )
-
-            for prop in sorted(set(b_props) & set(t_props)):
-                b_pt = (b_props[prop] or {}).get("type")
-                t_pt = (t_props[prop] or {}).get("type")
-                if b_pt and t_pt and b_pt != t_pt:
-                    changes.append(
-                        DiffChangeRecord(
-                            change_type=ChangeType.RESPONSE_MODIFIED,
-                            path=path,
-                            method=method,
-                            is_breaking=True,
-                            severity="breaking",
-                            description=f"Response {code} property '{prop}' changed type from '{b_pt}' to '{t_pt}'.",
-                            location=f"paths.{path}.{method}.responses.{code}.schema.properties.{prop}.type",
-                            details={"previous_type": b_pt, "current_type": t_pt},
-                        )
-                    )
-                b_enum = (b_props[prop] or {}).get("enum")
-                t_enum = (t_props[prop] or {}).get("enum")
-                if isinstance(b_enum, list) and isinstance(t_enum, list):
-                    added_vals = [v for v in t_enum if v not in b_enum]
-                    if added_vals:
-                        changes.append(
-                            DiffChangeRecord(
-                                change_type=ChangeType.RESPONSE_MODIFIED,
-                                path=path,
-                                method=method,
-                                is_breaking=False,
-                                severity="potentially_breaking",
-                                description=f"Response {code} property '{prop}' added enum value(s) {added_vals} (strict client parsers may reject).",
-                                location=f"paths.{path}.{method}.responses.{code}.schema.properties.{prop}.enum",
-                                details={"added": added_vals, "previous": b_enum, "current": t_enum},
-                            )
-                        )
-
-        return changes, notes
-
-    @staticmethod
-    def _compare_security(
-        path: str,
-        method: str,
-        b_op: Dict[str, Any],
-        t_op: Dict[str, Any],
-    ) -> List[DiffChangeRecord]:
-        b_sec = b_op.get("security")
-        t_sec = t_op.get("security")
-        if b_sec == t_sec:
-            return []
-        if not b_sec and t_sec:
-            return [
-                DiffChangeRecord(
-                    change_type=ChangeType.SECURITY_MODIFIED,
-                    path=path,
-                    method=method,
-                    is_breaking=True,
-                    severity="breaking",
-                    description=f"Authentication requirement added to '{method.upper()} {path}'.",
-                    location=f"paths.{path}.{method}.security",
-                    details={"previous": None, "current": t_sec},
-                )
-            ]
-        if b_sec and not t_sec:
-            return [
-                DiffChangeRecord(
-                    change_type=ChangeType.SECURITY_MODIFIED,
-                    path=path,
-                    method=method,
-                    is_breaking=False,
-                    severity="non_breaking",
-                    description=f"Authentication requirement removed from '{method.upper()} {path}'.",
-                    location=f"paths.{path}.{method}.security",
-                    details={"previous": b_sec, "current": None},
-                )
-            ]
-        return [
-            DiffChangeRecord(
-                change_type=ChangeType.SECURITY_MODIFIED,
-                path=path,
-                method=method,
-                is_breaking=True,
-                severity="breaking",
-                description=f"Authentication requirements changed on '{method.upper()} {path}'.",
-                location=f"paths.{path}.{method}.security",
-                details={"previous": b_sec, "current": t_sec},
-            )
-        ]
-
-    @staticmethod
-    def _compare_metadata(
-        path: str,
-        method: str,
-        b_op: Dict[str, Any],
-        t_op: Dict[str, Any],
-    ) -> List[DiffChangeRecord]:
-        changes: List[DiffChangeRecord] = []
-        b_dep = bool(b_op.get("deprecated", False))
-        t_dep = bool(t_op.get("deprecated", False))
-        if not b_dep and t_dep:
-            changes.append(
-                DiffChangeRecord(
-                    change_type=ChangeType.METADATA_MODIFIED,
-                    path=path,
-                    method=method,
-                    is_breaking=False,
-                    severity="non_breaking",
-                    description=f"Endpoint '{method.upper()} {path}' was marked as deprecated.",
-                    location=f"paths.{path}.{method}.deprecated",
-                    details={"deprecated": True},
-                )
-            )
-
-        for doc_field in ("summary", "description"):
-            b_val = str(b_op.get(doc_field) or "")
-            t_val = str(t_op.get(doc_field) or "")
-            if b_val != t_val:
-                changes.append(
-                    DiffChangeRecord(
-                        change_type=ChangeType.METADATA_MODIFIED,
-                        path=path,
-                        method=method,
-                        is_breaking=False,
-                        severity="documentation_only",
-                        description=f"Endpoint {doc_field} documentation updated on '{method.upper()} {path}'.",
-                        location=f"paths.{path}.{method}.{doc_field}",
-                        details={"previous": b_val, "current": t_val},
-                    )
-                )
-        return changes
+        for path, method in sorted(before.keys() | after.keys()):
+            old = before.get((path, method), ABSENT)
+            new = after.get((path, method), ABSENT)
+            parts, ops = ["paths", path, method], {f"{method.upper()} {path}"}
+            if old is ABSENT or new is ABSENT:
+                added = old is ABSENT
+                emit(parts, old, new, ChangeType.ENDPOINT_ADDED if added else ChangeType.ENDPOINT_REMOVED,
+                     "non_breaking" if added else "breaking", "Operation added." if added else "Operation removed.", ops)
+            else:
+                walk(old, new, parts, "operation", ChangeType.METADATA_MODIFIED, ops, set())
+        operations_by_path = {}
+        for path, method in before.keys() | after.keys():
+            operations_by_path.setdefault(path, set()).add(f"{method.upper()} {path}")
+        for path in sorted(baseline["paths"].keys() & target["paths"].keys()):
+            ops = operations_by_path.get(path, set())
+            for key in (baseline["paths"].get(path, {}).keys() | target["paths"].get(path, {}).keys()) - METHODS:
+                walk(baseline["paths"].get(path, {}).get(key, ABSENT), target["paths"].get(path, {}).get(key, ABSENT),
+                     ["paths", path, key], "parameters" if key == "parameters" else "unknown", ChangeType.PARAMETER_MODIFIED, ops, {"request"})
+        a, b = baseline.get("components", {}), target.get("components", {})
+        for group in sorted(a.keys() | b.keys()):
+            left, right = a.get(group, {}), b.get(group, {})
+            for name in sorted(left.keys() | right.keys()):
+                parts = ["components", group, name]
+                users = uses.get(pointer(parts), set())
+                kind = {"schemas": "schema", "responses": "response", "requestBodies": "body", "parameters": "parameter"}.get(group, "unknown")
+                walk(left.get(name, ABSENT), right.get(name, ABSENT), parts, kind, ChangeType.METADATA_MODIFIED,
+                     {op for op, _ in users}, {direction for _, direction in users})
+        for key in sorted((baseline.keys() | target.keys()) - {"paths", "components"}):
+            walk(baseline.get(key, ABSENT), target.get(key, ABSENT), [key],
+                 "docs" if key in {"info", "tags", "externalDocs"} else "security" if key == "security" else "unknown",
+                 ChangeType.METADATA_MODIFIED, set(), set())
+        modified = {op for c in changes for op in c.affected_operations if c.change_type not in {ChangeType.ENDPOINT_ADDED, ChangeType.ENDPOINT_REMOVED}}
+        summary = DiffSummary(total_changes=len(changes), added_endpoints=len(after.keys() - before.keys()),
+                              removed_endpoints=len(before.keys() - after.keys()), modified_endpoints=len(modified),
+                              breaking_changes=sum(c.is_breaking for c in changes),
+                              potentially_breaking_changes=sum(c.severity == "potentially_breaking" for c in changes),
+                              documentation_changes=sum(c.severity == "documentation_only" for c in changes),
+                              unknown_changes=sum(c.severity == "unknown" for c in changes),
+                              non_breaking_changes=sum(c.severity == "non_breaking" for c in changes))
+        return DiffReport(baseline_id=old_id, target_id=new_id, summary=summary, changes=changes,
+                          coverage_notes=["OpenAPI 3.0 structural comparison. Unknown and potential changes require manual review. External references are never fetched."])

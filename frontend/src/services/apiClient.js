@@ -15,7 +15,7 @@ function buildAiHeaders() {
   if (byok.provider && byok.provider !== "server") {
     headers["X-SpecCraft-AI-Provider"] = byok.provider;
   }
-  if (byok.apiKey) {
+  if (["gemini", "openai"].includes(byok.provider) && byok.apiKey) {
     headers["X-SpecCraft-AI-Key"] = byok.apiKey;
   }
   if (byok.ollamaUrl) {
@@ -498,54 +498,6 @@ export async function summarizeSpecDiff(diffReport, { signal } = {}) {
     return { ok: true, report: body };
   } catch (err) {
     return { ok: false, aborted: err.name === "AbortError", error: err.message || "AI service unreachable." };
-  }
-}
-
-/**
- * Persists a route documentation override in speccraft.overlay.json via backend.
- */
-export async function saveOverlayEntry(endpoint, source = "human", projectId = null) {
-  try {
-    const res = await fetchWithTimeout(`${API_BASE_URL}/overlay/entry`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        method: endpoint?.method || "get",
-        path: endpoint?.path || "/",
-        operation_id: endpoint?.operation_id || null,
-        summary: endpoint?.summary ?? null,
-        description: endpoint?.description ?? null,
-        tags: endpoint?.tags ?? null,
-        source,
-        ...(projectId ? { project_id: projectId } : {}),
-      }),
-    });
-    const body = await res.json();
-    if (!res.ok) {
-      return { ok: false, error: body.detail || `Overlay save failed (${res.status})` };
-    }
-    return { ok: true, data: body };
-  } catch (err) {
-    return { ok: false, error: err.message || "Overlay service unreachable." };
-  }
-}
-
-/**
- * Deletes an orphaned overlay entry by canonical key (`METHOD /path`).
- */
-export async function deleteOverlayEntry(key, projectId = null) {
-  try {
-    const res = await fetchWithTimeout(
-      `${API_BASE_URL}/overlay/entry?key=${encodeURIComponent(key)}${projectId ? `&project_id=${encodeURIComponent(projectId)}` : ""}`,
-      { method: "DELETE" }
-    );
-    const body = await res.json();
-    if (!res.ok) {
-      return { ok: false, error: body.detail || `Overlay delete failed (${res.status})` };
-    }
-    return { ok: true, data: body };
-  } catch (err) {
-    return { ok: false, error: err.message || "Overlay service unreachable." };
   }
 }
 

@@ -60,41 +60,11 @@ def make_order(priority: bool = False):
     assert any(p.name == "priority" for p in orders_ep.parameters)
 
 
-def test_overlay_detects_orphaned_keys_when_route_renamed_or_deleted(tmp_path: Path, monkeypatch):
+def test_public_overlay_access_disabled(tmp_path: Path, monkeypatch):
     overlay_file = tmp_path / "speccraft.overlay.json"
     monkeypatch.setenv("SPECCRAFT_OVERLAY_PATH", str(overlay_file))
-
     client = TestClient(app)
-
-    # Save overlay for POST /orders
-    put_res = client.put(
-        "/api/overlay/entry",
-        json={
-            "method": "post",
-            "path": "/orders",
-            "summary": "Create Order",
-            "source": "human",
-        },
-    )
-    assert put_res.status_code == 200
-    assert put_res.json()["key"] == "POST /orders"
-
-    # Parse updated codebase where POST /orders was renamed to POST /v2/orders
-    renamed_code = '''
-from fastapi import FastAPI
-app = FastAPI()
-
-@app.post("/v2/orders")
-def create_order_v2():
-    return {"ok": True}
-'''
-    parse_res = client.post("/api/parse/json", json={"code": renamed_code, "filename": "main.py"})
-    assert parse_res.status_code == 200
-    body = parse_res.json()
-    assert body["orphaned_overlay_keys"] == ["POST /orders"]
-
-    # Delete orphaned entry via API
-    del_res = client.delete("/api/overlay/entry", params={"key": "POST /orders"})
-    assert del_res.status_code == 200
-    assert del_res.json()["overlay"]["entries"] == {}
-
+    assert client.get("/api/overlay?project_id=A").status_code == 404
+    assert client.put("/api/overlay/entry", json={"method": "get", "path": "/a"}).status_code == 404
+    assert client.delete("/api/overlay/entry?key=a").status_code == 404
+    assert not overlay_file.exists()

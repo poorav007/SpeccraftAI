@@ -173,14 +173,17 @@ def health(): return {'status': 'ok'}
     def test_diff_spec_endpoint(self):
         s1 = {
             "openapi": "3.0.3",
+            "info": {"title": "Fixture", "version": "1"},
             "paths": {
                 "/users/{id}": {
+                    "parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}],
                     "delete": {"operationId": "delete_user", "responses": {"204": {"description": "OK"}}}
                 }
             },
         }
         s2 = {
             "openapi": "3.0.3",
+            "info": {"title": "Fixture", "version": "1"},
             "paths": {
                 "/users": {
                     "get": {"operationId": "list_users", "responses": {"200": {"description": "OK"}}}

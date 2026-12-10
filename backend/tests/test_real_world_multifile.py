@@ -140,3 +140,25 @@ def test_real_world_missing_external_router_import_does_not_crash(tmp_path: Path
     res = RouteExtractor().extract_from_path(tmp_path)
     assert any(ep.path == "/alive" for ep in res.endpoints)
 
+
+
+def test_uploaded_multifile_archive_reports_auth_gap_and_content_revision():
+    import hashlib
+    import io
+    import zipfile
+    from fastapi.testclient import TestClient
+    from speccraft.api.server import app
+
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as fixture:
+        fixture.writestr("models.py", "from pydantic import BaseModel\nclass Address(BaseModel):\n    city: str\nclass Order(BaseModel):\n    address: Address\n")
+        fixture.writestr("routes.py", "from fastapi import APIRouter, Depends\nfrom models import Order\nrouter = APIRouter()\n@router.post('/orders')\ndef create(order: Order, auth=Depends(check_auth)):\n    return order\n")
+        fixture.writestr("main.py", "from fastapi import FastAPI\nfrom routes import router\napp = FastAPI()\napp.include_router(router, prefix='/v1')\nraise RuntimeError('Static fixture must never execute')\n")
+    data = archive.getvalue()
+    response = TestClient(app).post("/api/parse", files={"file": ("fixture.zip", data, "application/zip")})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["source_fingerprint"] == hashlib.sha256(data).hexdigest()
+    assert [ep["path"] for ep in result["endpoints"]] == ["/v1/orders"]
+    assert result["schemas"]["Order"]["properties"]["address"]["$ref"].endswith("/Address")
+    assert any(d["code"] == "SC-W005" for d in result["diagnostics"])

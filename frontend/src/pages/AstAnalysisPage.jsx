@@ -181,7 +181,8 @@ export default function AstAnalysisPage({
     bulkAbortRef.current = null;
 
     if (res.enrichedCount > 0) {
-      onBulkUpdateEndpoints?.(res.updatedEndpoints);
+      const saved = await onBulkUpdateEndpoints?.(res.updatedEndpoints);
+      if (saved && !saved.ok) return setSaveToast(saved.error);
       setSaveToast(
         res.cancelled
           ? `Cancelled enrichment. Saved ${res.enrichedCount} AI-drafted route(s) for review.`
@@ -210,8 +211,9 @@ export default function AstAnalysisPage({
     setEditingEndpoint(ep);
   }
 
-  function handleSaveMetadata(updatedEndpoint) {
-    onUpdateEndpoint?.(updatedEndpoint);
+  async function handleSaveMetadata(updatedEndpoint) {
+    const saved = await onUpdateEndpoint?.(updatedEndpoint);
+    if (saved && !saved.ok) return setSaveToast(saved.error);
     setEditingEndpoint(null);
     restoreOpenerFocus();
     setSaveToast(`Updated metadata for ${updatedEndpoint.path}`);

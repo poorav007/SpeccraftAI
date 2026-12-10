@@ -8,9 +8,12 @@
 
 import {
   createDefaultState,
+  credentialWarning,
   loadState,
   normalizeState,
   saveState,
+  getStorageWarning,
+  setStorageWarning,
 } from "./localStorage.js";
 
 export const WORKSPACES_STORAGE_KEY = "speccraft_workspaces_v1";
@@ -34,12 +37,18 @@ function readStoreRaw() {
   if (!storage) return null;
   try {
     const raw = storage.getItem(WORKSPACES_STORAGE_KEY);
-    if (!raw) return null;
+    if (raw == null) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.items)) return null;
+    if (!Array.isArray(parsed?.items) || !parsed.items.length ||
+        !parsed.items.every(item => item?.id && item.state?.project) ||
+        !parsed.items.some(item => item.id === parsed.activeWorkspaceId)) {
+      throw new Error("Invalid workspace index");
+    }
     return parsed;
   } catch {
-    return null;
+    const error = "Stored workspace index could not be read. Download a recovery copy before repairing storage.";
+    setStorageWarning(error);
+    return { items: [], error };
   }
 }
 
@@ -47,7 +56,9 @@ function writeStoreRaw(store) {
   const storage = getStorage();
   if (!storage) return { ok: false, error: "localStorage is unavailable." };
   try {
-    storage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify(store));
+    const existing = readStoreRaw();
+    if (existing?.error) return { ok: false, error: existing.error };
+    storage.setItem(WORKSPACES_STORAGE_KEY, JSON.stringify({ ...store, schemaVersion: 2 }));
     return { ok: true };
   } catch (err) {
     return {
@@ -59,7 +70,7 @@ function writeStoreRaw(store) {
 
 function ensureInitialized() {
   const existing = readStoreRaw();
-  if (existing && existing.items.length > 0) {
+  if (existing) {
     return existing;
   }
   const activeState = loadState();
@@ -79,8 +90,27 @@ function ensureInitialized() {
       },
     ],
   };
-  writeStoreRaw(seeded);
+  if (getStorageWarning()) return { ...seeded, error: getStorageWarning() };
+  const saved = writeStoreRaw(seeded);
+  if (!saved.ok) setStorageWarning(saved.error);
   return seeded;
+}
+
+export function loadActiveWorkspace() {
+  const mirrored = loadState();
+  const store = readStoreRaw();
+  if (!store?.error && store?.schemaVersion === 2) {
+    return normalizeState(store.items.find(item => item.id === store.activeWorkspaceId).state);
+  }
+  return mirrored;
+}
+
+export function workspaceRecovery(state) {
+  const backup = { unsavedWorkspace: state };
+  for (const key of ["speccraft", WORKSPACES_STORAGE_KEY]) {
+    try { backup[key] = getStorage()?.getItem(key); } catch { /* Device storage unavailable. */ }
+  }
+  return backup;
 }
 
 export function listWorkspaces() {
@@ -95,8 +125,13 @@ export function listWorkspaces() {
   }));
 }
 
-export function syncActiveWorkspaceState(nextState) {
+export function syncActiveWorkspaceState(nextState, expectedActiveId) {
+  const problem = credentialWarning(nextState);
+  if (problem) return { ok: false, error: problem };
   const store = ensureInitialized();
+  if (store.error || (expectedActiveId && expectedActiveId !== store.activeWorkspaceId)) {
+    return { ok: false, error: store.error || "Active workspace changed in another tab." };
+  }
   const normalized = normalizeState(nextState);
   const activeId = store.activeWorkspaceId || normalized.project?.projectId || makeWorkspaceId();
   const title =
@@ -110,19 +145,14 @@ export function syncActiveWorkspaceState(nextState) {
     id: activeId,
     title,
     updatedAt: now,
-    state: {
-      ...normalized,
-      project: {
-        ...normalized.project,
-        projectId: activeId,
-      },
-    },
+    state: normalized,
   };
   const nextItems =
     idx >= 0
       ? store.items.map((item, i) => (i === idx ? entry : item))
       : [entry, ...store.items];
-  return writeStoreRaw({ activeWorkspaceId: activeId, items: nextItems });
+  const saved = writeStoreRaw({ activeWorkspaceId: activeId, items: nextItems });
+  return saved.ok ? saveState(normalized) : saved;
 }
 
 export function createWorkspace(title = "New Workspace") {
@@ -161,7 +191,7 @@ export function switchWorkspace(workspaceId) {
   const normalized = normalizeState(target.state);
   normalized.project = {
     ...normalized.project,
-    projectId: target.id,
+    projectId: normalized.project.projectId || target.id,
     workspaceTitle: target.title,
   };
   const nextStore = {

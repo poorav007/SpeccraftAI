@@ -70,3 +70,26 @@ def test_format_and_post_github_pr_review_without_token_returns_preview(monkeypa
     assert body["posted"] is False
     assert "POST /orders" in body["comment_markdown"]
 
+
+
+def test_preview_is_network_free_bounded_and_redacted(monkeypatch):
+    from unittest.mock import Mock
+    from speccraft.api import routes
+    network = Mock(side_effect=AssertionError("Preview must not contact GitHub"))
+    monkeypatch.setattr(routes.httpx, "AsyncClient", network)
+    monkeypatch.setenv("GITHUB_TOKEN", "fixture-only")
+    client = TestClient(app)
+    base = {"owner": "example", "repo": "fixture", "pr_number": 1}
+    item = {"endpoint": "GET /a|b", "decision": "deferred",
+            "one_line_impact": "@example\n" + chr(96) + "x | Authorization: Bearer fixture-secret"}
+    r = client.post("/api/github/pr-review", json={**base, "decisions": [item]})
+    assert r.status_code == 200 and r.json()["posted"] is False
+    md = r.json()["comment_markdown"]
+    assert "not posted" in md and "DEFERRED" in md
+    assert "@example" not in md and "fixture-secret" not in md and "a|b" not in md
+    for extra in [{"github_token": "fixture-secret"}, {"decisions": [{**item, "decision": "yes"}]},
+                  {"decisions": [item] * 201}, {"revision": "after", "decisions": [{**item, "revision": "before"}]}]:
+        response = client.post("/api/github/pr-review", json={**base, **extra})
+        assert response.status_code == 422 and "fixture-secret" not in response.text
+    assert client.post("/api/github/pr-review", content=b" " * 270000).status_code == 413
+    network.assert_not_called()

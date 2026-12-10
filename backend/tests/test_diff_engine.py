@@ -232,7 +232,8 @@ class TestSpecDiffEngine(unittest.TestCase):
         self.assertEqual(report.summary.added_endpoints, 1)
         self.assertEqual(report.summary.breaking_changes, 2)
         self.assertEqual(report.summary.non_breaking_changes, 2)
-        self.assertEqual(report.summary.total_changes, 4)
+        self.assertEqual(report.summary.documentation_changes, 2)  # info version and description
+        self.assertEqual(report.summary.total_changes, 6)
 
     def test_enum_security_documentation_and_unknown_composition(self):
         v1 = {
@@ -318,3 +319,37 @@ class TestSpecDiffEngine(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_recursive_shared_schema_evidence_and_direction():
+    from copy import deepcopy
+    op = {"responses": {"200": {"description": "OK", "content": {
+        "application/json": {"schema": {"$ref": "#/components/schemas/Item"}}}}}}
+    schema = {"type": "object", "required": ["items"], "properties": {
+        "parent": {"$ref": "#/components/schemas/Item"},
+        "items": {"type": "array", "items": {"type": "string", "enum": ["a"]}}}}
+    before = {"openapi": "3.0.3", "paths": {"/a": {"get": op}, "/b": {"get": op}},
+              "components": {"schemas": {"Item": schema}}}
+    after = deepcopy(before)
+    item = after["components"]["schemas"]["Item"]
+    item["properties"]["items"]["items"]["enum"].append("b")
+    item["required"] = []
+    item["properties"]["items"]["items"]["example"] = None
+    report = SpecDiffEngine().compare(before, after)
+    assert report.summary.total_changes == 3
+    assert report.summary.breaking_changes == 2
+    assert all(change.affected_operations == ["GET /a", "GET /b"] for change in report.changes)
+    assert len({change.id for change in report.changes}) == 3
+    assert report == SpecDiffEngine().compare(before, after)
+    example = next(c for c in report.changes if c.location.endswith("/items/items/example"))
+    assert example.details["previous"] == {"present": False}
+    assert example.details["current"] == {"present": True, "value": None}
+    assert SpecDiffEngine().compare(before, before).summary.total_changes == 0
+
+    for doc in (before, after):
+        for item in doc["paths"].values():
+            ref = {"$ref": "#/components/schemas/Item"}
+            item["get"] = {"requestBody": {"content": {"application/json": {"schema": ref}}}}
+    reverse = SpecDiffEngine().compare(before, after)
+    assert reverse.summary.breaking_changes == 0
+    assert reverse.summary.non_breaking_changes == 2

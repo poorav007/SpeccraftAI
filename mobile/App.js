@@ -3,6 +3,7 @@ import {
   AccessibilityInfo,
   Animated,
   Dimensions,
+  Image,
   PanResponder,
   Platform,
   ScrollView,
@@ -22,7 +23,7 @@ import {
   fetchDiffCardsFromLan,
   normalizeLanBaseUrl,
   parsePrTarget,
-  postDecisionsToGithubPr,
+  previewGithubComment,
   recordSwipeDecision,
   summarizeDecisions,
 } from "./src/cardUtils";
@@ -114,7 +115,7 @@ export default function App() {
   const [theme, setTheme] = useState("dark");
   const [reduceMotion, setReduceMotion] = useState(false);
   const [lanIp, setLanIp] = useState("https://speccraftai.onrender.com");
-  const [prTarget, setPrTarget] = useState("poorav007/SpeccraftAI#1");
+  const [prTarget, setPrTarget] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [cardsPayload, setCardsPayload] = useState(sampleCardsData);
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -239,6 +240,7 @@ export default function App() {
         return {
           path,
           method: method.toLowerCase(),
+          severity: c.severity,
           is_breaking: c.severity === "breaking",
           description: c.one_line_impact,
           old_value: c.before,
@@ -251,7 +253,7 @@ export default function App() {
     if (res.ok && res.data?.cards) {
       setCardsPayload(res.data);
       setCurrentIndex(0);
-      setSourceMode(`Cloud/LAN (${normalized})`);
+      setSourceMode(`Demo via LAN (${normalized})`);
       setStatusMsg(`Loaded ${res.data.cards.length} card(s) via ${res.data.provider}`);
     } else {
       setCardsPayload(sampleCardsData);
@@ -266,21 +268,19 @@ export default function App() {
     setStatusMsg("Cleared review decisions.");
   }
 
-  async function handlePostToGithubPr() {
+  async function handlePreviewGithubComment() {
     const parsed = parsePrTarget(prTarget);
     if (!parsed) {
       setStatusMsg("Enter PR target as owner/repo#number (e.g. poorav007/SpeccraftAI#12)");
       return;
     }
-    setStatusMsg(`Posting review to ${parsed.owner}/${parsed.repo}#${parsed.prNumber}...`);
-    const res = await postDecisionsToGithubPr(lanIp, {
+    setStatusMsg(`Preparing comment preview for ${parsed.owner}/${parsed.repo}#${parsed.prNumber}...`);
+    const res = await previewGithubComment(lanIp, {
       ...parsed,
       decisions,
     });
-    if (res.ok && res.data?.posted) {
-      setStatusMsg(`Posted PR comment: ${res.data.comment_url}`);
-    } else if (res.ok) {
-      setStatusMsg(`Generated PR review preview (${res.data?.reason || "token unset"}).`);
+    if (res.ok && res.data?.posted === false) {
+      setStatusMsg(res.data.comment_markdown);
     } else {
       setStatusMsg(res.error);
     }
@@ -309,7 +309,7 @@ export default function App() {
         <View style={[styles.header, { borderBottomColor: palette.border }]}>
           <View style={styles.brandGroup}>
             <View style={[styles.brandMark, { backgroundColor: palette.accentSubtle, borderColor: palette.postBorder }]}>
-              <Text style={[styles.brandMarkText, { color: palette.post }]}>SC</Text>
+              <Image source={require("./speccraft-logo.webp")} style={{ width: 32, height: 32 }} accessibilityLabel="SpecCraft" />
             </View>
             <View>
               <Text style={[styles.title, { color: palette.textPrimary }]}>SpecCraft Swipe Review</Text>
@@ -508,7 +508,7 @@ export default function App() {
                       { color: isBreakingCard ? palette.breaking : palette.get },
                     ]}
                   >
-                    {isBreakingCard ? "BREAKING" : "SAFE"}
+                    {(activeCard?.severity || "unknown").replace(/_/g, " ").toUpperCase()}
                   </Text>
                 </View>
               </View>
@@ -631,9 +631,9 @@ export default function App() {
 
             <TouchableOpacity
               style={[styles.primaryBtn, { backgroundColor: palette.accent, marginTop: 8 }]}
-              onPress={handlePostToGithubPr}
+              onPress={handlePreviewGithubComment}
             >
-              <Text style={styles.btnTextWhite}>Post Decisions to GitHub PR</Text>
+              <Text style={styles.btnTextWhite}>Preview GitHub comment</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[

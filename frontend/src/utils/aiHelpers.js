@@ -138,9 +138,9 @@ export function buildOfflineDiffSummary(diffReport) {
 
   const executive_summary =
     breakingCount > 0
-      ? `Detected ${changes.length} API changes including ${breakingCount} breaking change(s) and ${nonBreakingCount} non-breaking update(s).`
+      ? `Detected ${changes.length} API changes including ${breakingCount} breaking change(s) and ${nonBreakingCount} other update(s).`
       : changes.length > 0
-      ? `Detected ${changes.length} non-breaking API change(s). Backward compatibility is preserved.`
+      ? `Detected ${changes.length} API change(s) with no confirmed breaking classification. Review coverage.`
       : "No specification differences detected.";
 
   const migration_steps =
@@ -153,10 +153,10 @@ export function buildOfflineDiffSummary(diffReport) {
 
   const cards = capped.map((c) => ({
     endpoint: `${String(c.method || "").toUpperCase()} ${c.path || "/"}`.trim(),
-    severity: c.is_breaking ? "breaking" : "non_breaking",
+    severity: c.severity || (c.is_breaking ? "breaking" : "unknown"),
     one_line_impact: String(c.description || "API specification updated"),
-    before: previewText(c.old_value ?? c.details?.old ?? c.details?.old_type),
-    after: previewText(c.new_value ?? c.details?.new ?? c.details?.new_type),
+    before: previewText(c.old_value ?? c.details?.previous ?? c.details?.old ?? c.details?.old_type),
+    after: previewText(c.new_value ?? c.details?.current ?? c.details?.new ?? c.details?.new_type),
   }));
 
   return {

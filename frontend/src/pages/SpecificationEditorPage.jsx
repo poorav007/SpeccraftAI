@@ -42,7 +42,8 @@ export default function SpecificationEditorPage({
   schemas = {},
   initialSpec = null,
   theme = "dark",
-  onSaveSpec,
+  project = {},
+  generatedBase = null,
   draft = null,
   onDraftChange,
   initialViewMode = "split",
@@ -71,9 +72,20 @@ export default function SpecificationEditorPage({
   const editorRef = useRef(null);
   const splitContainerRef = useRef(null);
   const isDraggingRef = useRef(false);
+  const stale = Boolean(project.sourceRevision && project.sourceRevision !== project.specSourceRevision);
   const invalid = draft?.status !== "valid";
 
   useEffect(() => () => { sequence.current += 1; }, []);
+
+  useEffect(() => {
+    if (draft && (draft.text !== rawText || draft.format !== format)) {
+      sequence.current += 1;
+      setRawText(draft.text);
+      setFormat(draft.format);
+      setValidationReport(draft.report || null);
+      setIsGenerating(false);
+    }
+  }, [draft]);
 
   useEffect(() => {
     if (initialViewMode) setViewMode(initialViewMode);
@@ -146,33 +158,46 @@ export default function SpecificationEditorPage({
     if (!res.ok) showToast(res.error, "warning");
   }
 
-  async function triggerGenerate(synchronize = false) {
-    if (synchronize && (invalid || !specObject)) return showToast("Validate the draft before synchronizing.", "warning");
-    const warning = synchronize
-      ? "Synchronize source contracts? Documentation at matching named locations is retained. Removed operations will be removed from the specification. Ambiguous matches require review."
-      : "Regenerate from source? This replaces your specification and draft, including manual edits.";
-    if (rawText && !window.confirm(warning)) return;
+  async function triggerGenerate() {
+    if (!endpoints.length || (rawText && invalid)) return showToast("Validate the draft and import source before generating.", "warning");
     const request = ++sequence.current;
     setIsValidating(false);
     setIsGenerating(true);
-    const res = await generateOpenApiSpec({
-      extraction_result: { endpoints, schemas },
-      title: "SpecCraft Generated API",
-      version: "1.0.0",
-      format: "json",
-    });
-    if (request !== sequence.current) return;
-    setIsGenerating(false);
-    if (!res.ok) return showToast(res.error, "warning");
-    let document = typeof res.spec === "string" ? JSON.parse(res.spec) : res.spec;
-    if (synchronize) {
-      try { document = synchronizeSpecification(specObject, document); }
-      catch (error) { return showToast(error.message, "warning"); }
+    try {
+      const res = await generateOpenApiSpec({
+        extraction_result: { endpoints, schemas },
+        title: specObject?.info?.title || project.workspaceTitle || project.name,
+        version: specObject?.info?.version,
+        description: specObject?.info?.description,
+        format: "json",
+      });
+      if (request !== sequence.current) return;
+      if (!res.ok) return showToast(res.error, "warning");
+      const generated = typeof res.spec === "string" ? JSON.parse(res.spec) : res.spec;
+      const candidate = specObject ? synchronizeSpecification(specObject, generated, generatedBase) : generated;
+      const text = JSON.stringify(candidate, null, 2);
+      const checked = await parseSpecification(text, "json");
+      if (request !== sequence.current) return;
+      if (!checked.report?.is_valid) return showToast(checked.error || "Generated candidate failed validation. Current draft retained.", "warning");
+      if (specObject) {
+        const removed = [];
+        for (const [path, item] of Object.entries(specObject.paths || {})) {
+          for (const method of Object.keys(item)) {
+            if (item[method]?.responses && !candidate.paths?.[path]?.[method]) removed.push(method.toUpperCase() + " " + path);
+          }
+        }
+        const removals = removed.length ? "\nRemoved or renamed operations: " + removed.join(", ") : "";
+        if (!window.confirm("Apply the validated source revision? Matching documentation is preserved. This replaces the raw draft with JSON." + removals)) return;
+      }
+      setFormat("json");
+      setRawText(text);
+      setValidationReport(checked.report);
+      onDraftChange?.({ text, format: "json", status: "valid", report: checked.report }, checked.spec, generated);
+    } catch (err) {
+      if (request === sequence.current) showToast(err.message, "warning");
+    } finally {
+      if (request === sequence.current) setIsGenerating(false);
     }
-    const text = JSON.stringify(document, null, 2);
-    updateDraft(text, "json");
-    onSaveSpec?.(null, "generated");
-    triggerValidate(text, "json");
   }
 
   async function handleFormatChange(nextFormat) {
@@ -207,7 +232,9 @@ export default function SpecificationEditorPage({
       showToast("Validate the YAML draft before formatting.", "warning");
       return;
     }
+    const request = ++sequence.current;
     const res = await exportSpecYaml(specObject);
+    if (request !== sequence.current) return;
     if (!res.ok) {
       showToast(res.error, "warning");
       return;
@@ -239,7 +266,7 @@ export default function SpecificationEditorPage({
   }
 
   function handleDownload(rawDraft = false) {
-    if (!rawText || (invalid && !rawDraft)) return;
+    if (!rawText || ((invalid || stale) && !rawDraft)) return;
     const blob = new Blob([rawText], {
       type: format === "json" ? "application/json" : "text/yaml",
     });
@@ -367,7 +394,7 @@ export default function SpecificationEditorPage({
             type="button"
             className="btn btn-sm btn-outline-primary"
             onClick={() => triggerGenerate()}
-            disabled={isGenerating}
+            disabled={isGenerating || !endpoints.length || Boolean(rawText && invalid)}
           >
             <RefreshCw size={13} aria-hidden="true" />
             <span>{isGenerating ? "Generating..." : "Regenerate from source"}</span>
@@ -377,7 +404,7 @@ export default function SpecificationEditorPage({
             type="button"
             className="btn btn-sm btn-outline-secondary"
             disabled={isGenerating || invalid || !specObject}
-            onClick={() => triggerGenerate(true)}
+            onClick={() => triggerGenerate()}
           >
             Synchronize with source
           </button>
@@ -426,7 +453,7 @@ export default function SpecificationEditorPage({
             type="button"
             className="btn btn-sm btn-primary"
             onClick={() => handleDownload()}
-            disabled={!rawText || invalid}
+            disabled={!rawText || invalid || stale}
             title="Download OpenAPI specification"
           >
             <Download size={13} aria-hidden="true" />
@@ -567,7 +594,7 @@ export default function SpecificationEditorPage({
       {viewMode === "swagger" && (
         <SwaggerPreview
           spec={specObject}
-          allowDownload={!invalid}
+          allowDownload={!invalid && !stale}
           onGenerateSpec={() => triggerGenerate()}
           height="800px"
           theme={theme}
@@ -661,7 +688,7 @@ export default function SpecificationEditorPage({
               <div className="sc-split-right">
                 <SwaggerPreview
                   spec={specObject}
-                  allowDownload={!invalid}
+                  allowDownload={!invalid && !stale}
                   onGenerateSpec={() => triggerGenerate()}
                   height="700px"
                   theme={theme}

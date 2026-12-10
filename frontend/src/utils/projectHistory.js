@@ -29,7 +29,7 @@ export function createVersionSnapshot({
     label: resolvedLabel,
     spec: cleanSpec,
     sourceOrigin: project?.origin || null,
-    sourceRevision: project?.sourceRevision || null,
+    sourceRevision: project?.specSourceRevision ?? null,
     specRevision: Number(project?.specRevision || 1),
     authorSource,
     parentId,

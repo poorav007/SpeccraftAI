@@ -6,19 +6,20 @@ OpenAPI 3.0 generation, and specification validation.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
-import os
+import string
 import re
 import yaml
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile, status
-from pydantic import BaseModel, Field
-from speccraft.ai import AIEnricherService, get_enricher_service, validate_local_ai_url
-from speccraft.diff_engine import SpecDiffEngine
+from pydantic import BaseModel, Field, ConfigDict, model_validator
+from speccraft.ai import AIEnricherService
+from speccraft.diff_engine import SpecDiffEngine, check_budget
 from speccraft.exporters import (
     ExportManager,
     MockServerGenerator,
@@ -27,13 +28,22 @@ from speccraft.exporters import (
 )
 from speccraft.models import ExtractionResult
 from speccraft.openapi_generator import OpenAPIGenerator
-from speccraft.overlay import OverlayEntry, get_overlay_store, make_overlay_key
 from speccraft.reader import MAX_ARCHIVE_SIZE_BYTES, ArchiveSecurityError
 from speccraft.route_extractor import RouteExtractor
 from speccraft.schema_validator import OpenAPISchemaValidator, ValidationReport
 from speccraft.utils.path_safety import FileTooLargeError, PathSecurityError
 
 api_router = APIRouter()
+
+
+async def github_read(client, url, headers, limit=MAX_ARCHIVE_SIZE_BYTES):
+    async with client.stream("GET", url, headers=headers) as response:
+        data = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(data) + len(chunk) > limit:
+                raise HTTPException(413, "GitHub response exceeds the size limit.")
+            data.extend(chunk)
+        return httpx.Response(response.status_code, content=bytes(data))
 
 
 class ParseSpecificationRequest(BaseModel):
@@ -49,6 +59,7 @@ async def parse_specification(payload: ParseSpecificationRequest) -> Dict[str, A
         if not isinstance(document, dict):
             raise ValueError("Specification must be an object.")
         # Require JSON-compatible YAML, rejecting dates, non-string keys and cycles.
+        check_budget(document)
         encoded = json.dumps(document, allow_nan=False)
         if json.loads(encoded) != document:
             raise ValueError("YAML must use JSON-compatible string mapping keys.")
@@ -72,14 +83,30 @@ class GitHubParseRequest(BaseModel):
     ref: Optional[str] = Field(default=None, description="Optional branch, tag, or commit ref")
 
 
+class ReviewDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: Literal["approved", "blocked", "deferred"]
+    endpoint: str = Field(min_length=1, max_length=512)
+    severity: Literal["breaking", "potentially_breaking", "unknown", "non_breaking", "documentation_only"] = "unknown"
+    one_line_impact: str = Field(default="", max_length=1000)
+    decided_at: Optional[str] = Field(default=None, max_length=64)
+    revision: Optional[str] = Field(default=None, min_length=1, max_length=128)
+
+
 class GitHubPRReviewRequest(BaseModel):
-    """Payload for posting Mobile Approve/Block decisions back to a GitHub Pull Request."""
-    owner: str = Field(..., min_length=1)
-    repo: str = Field(..., min_length=1)
-    pr_number: int = Field(..., ge=1)
-    decisions: List[Dict[str, Any]] = Field(default_factory=list)
-    summary_note: Optional[str] = Field(default=None)
-    github_token: Optional[str] = Field(default=None)
+    model_config = ConfigDict(extra="forbid")
+    owner: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,100}$")
+    repo: str = Field(pattern=r"^[A-Za-z0-9_.-]{1,100}$")
+    pr_number: int = Field(ge=1)
+    decisions: List[ReviewDecision] = Field(default_factory=list, max_length=200)
+    summary_note: Optional[str] = Field(default=None, max_length=1000)
+    revision: Optional[str] = Field(default=None, min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def check_revision(self):
+        if any(item.revision != self.revision for item in self.decisions):
+            raise ValueError("Decisions must match the preview revision.")
+        return self
 
 
 class GitHubPRCompareRequest(BaseModel):
@@ -96,6 +123,8 @@ _GITHUB_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 def parse_github_repo_url(repo_url: str, explicit_ref: Optional[str] = None) -> Tuple[str, str, Optional[str]]:
     """Validate and extract (owner, repo, ref) from a GitHub HTTPS URL (prevents SSRF)."""
     parsed = urlparse(str(repo_url or "").strip())
+    if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.port not in {None, 443}:
+        raise ValueError("Use a clean public GitHub URL.")
     if parsed.scheme != "https" or (parsed.hostname or "").lower() not in {"github.com", "www.github.com"}:
         raise ValueError("URL must be a public https://github.com/<owner>/<repo> URL.")
 
@@ -105,46 +134,40 @@ def parse_github_repo_url(repo_url: str, explicit_ref: Optional[str] = None) -> 
 
     owner = parts[0]
     repo = parts[1][:-4] if parts[1].endswith(".git") else parts[1]
-    if not _GITHUB_SEGMENT_RE.match(owner) or not _GITHUB_SEGMENT_RE.match(repo):
+    if owner in {".", ".."} or repo in {".", ".."} or not _GITHUB_SEGMENT_RE.match(owner) or not _GITHUB_SEGMENT_RE.match(repo):
         raise ValueError("Invalid GitHub owner or repository characters.")
 
     ref = (explicit_ref or "").strip() or None
     if ref is None and len(parts) >= 4 and parts[2] == "tree":
         ref = "/".join(parts[3:])
+    if ref and (len(ref) > 255 or any(p in {"", ".", ".."} for p in ref.split("/"))):
+        raise ValueError("Invalid Git ref.")
     return owner, repo, ref
 
 
-def format_pr_review_markdown(
-    decisions: List[Dict[str, Any]],
-    summary_note: Optional[str] = None,
-) -> str:
-    """Format mobile swipe Approve/Block decisions into a clean GitHub PR comment."""
-    approved = sum(1 for d in decisions if str(d.get("decision")).lower() == "approved")
-    blocked = sum(1 for d in decisions if str(d.get("decision")).lower() == "blocked")
-    status_line = "🚨 **API Review Blocked**" if blocked > 0 else "✅ **API Changes Approved**"
+def markdown_field(value: str) -> str:
+    value = re.sub(r"(?i)\b(?:authorization\s*[:=]\s*(?:bearer\s+)?|bearer\s+|(?:api[_-]?key|token|password|authorization)\s*[:=]\s*)[^\s,;]+", "[redacted]", str(value))
+    value = re.sub(r"(?:github_pat_|gh[pousr]_|sk-|AIza)[A-Za-z0-9_-]+", "[redacted]", value)
+    # Character references render as literal text in GitHub Markdown tables.
+    return "".join(f"&#{ord(c)};" if c in string.punctuation and c != "/" else c
+                   for c in " ".join(value.split()))
 
+
+def format_pr_review_markdown(decisions, summary_note=None) -> str:
+    approved = sum(d["decision"] == "approved" for d in decisions)
+    blocked = sum(d["decision"] == "blocked" for d in decisions)
     lines = [
-        f"## SpecCraft AI — Mobile Spec Review",
-        "",
-        f"{status_line} · **Approved**: `{approved}` | **Blocked**: `{blocked}`",
-        "",
+        "## SpecCraft AI — Comment preview (not posted)", "",
+        ("API Review Blocked · " if blocked else "") + f"**Approved**: `{approved}` | **Blocked**: `{blocked}`", "",
     ]
     if summary_note:
-        lines.extend([summary_note, ""])
+        lines.extend([markdown_field(summary_note), ""])
+    labels = {"approved": "✅ APPROVED", "blocked": "🚨 BLOCKED", "deferred": "DEFERRED"}
     if decisions:
-        lines.extend(
-            [
-                "| Decision | Endpoint | Severity | Impact |",
-                "| :--- | :--- | :--- | :--- |",
-            ]
-        )
-        for item in decisions:
-            dec = "🚨 BLOCKED" if str(item.get("decision")).lower() == "blocked" else "✅ APPROVED"
-            ep = str(item.get("endpoint") or "/")
-            sev = str(item.get("severity") or "non_breaking").upper()
-            imp = str(item.get("one_line_impact") or "").replace("|", "\\|")
-            lines.append(f"| {dec} | `{ep}` | `{sev}` | {imp} |")
-        lines.append("")
+        lines.extend(["| Decision | Endpoint | Severity | Impact |", "| --- | --- | --- | --- |"])
+    for item in decisions:
+        fields = [labels[item["decision"]], item["endpoint"], item.get("severity", "unknown"), item.get("one_line_impact", "")]
+        lines.append("| " + " | ".join(markdown_field(v) for v in fields) + " |")
     return "\n".join(lines)
 
 
@@ -170,7 +193,26 @@ class DiffRequest(BaseModel):
     target_spec: Union[Dict[str, Any], str] = Field(..., description="Target OpenAPI specification (S2)")
 
 
-class ExportSpecRequest(BaseModel):
+class ValidatedExport(BaseModel):
+    spec: Union[Dict[str, Any], str]
+
+    @model_validator(mode="after")
+    def check_export(self):
+        try:
+            document = SpecDiffEngine._parse_spec_input(self.spec)
+            check_budget(document)
+            report = OpenAPISchemaValidator().validate(document)
+        except (ValueError, AttributeError, TypeError, RecursionError):
+            raise ValueError("Invalid OpenAPI document.")
+        if not report.is_valid:
+            raise ValueError("Specification failed export validation.")
+        self.spec = document
+        if hasattr(self, "validation_report"):
+            self.validation_report = report.model_dump()
+        return self
+
+
+class ExportSpecRequest(ValidatedExport):
     """Request payload for exporting an OpenAPI specification to another format."""
     spec: Union[Dict[str, Any], str] = Field(..., description="OpenAPI 3.0 specification dictionary, JSON, or YAML string")
     validation_report: Optional[Dict[str, Any]] = Field(
@@ -183,22 +225,10 @@ class ExportSpecRequest(BaseModel):
     )
 
 
-class ExportSDKRequest(BaseModel):
+class ExportSDKRequest(ValidatedExport):
     """Request payload for generating TypeScript or Python client SDKs."""
     spec: Union[Dict[str, Any], str] = Field(..., description="OpenAPI 3.0 specification")
     language: Literal["typescript", "python"] = Field(default="typescript")
-
-
-class OverlayUpsertRequest(BaseModel):
-    project_id: Optional[str] = None
-    """Request payload for saving non-destructive endpoint documentation."""
-    method: str = Field(..., description="HTTP method (used in METHOD /path key)")
-    path: str = Field(..., description="Endpoint path template (used in METHOD /path key)")
-    operation_id: Optional[str] = Field(default=None)
-    summary: Optional[str] = Field(default=None)
-    description: Optional[str] = Field(default=None)
-    tags: Optional[List[str]] = Field(default=None)
-    source: str = Field(default="human", description="'human' or 'ai-accepted'")
 
 
 class EnrichEndpointRequest(BaseModel):
@@ -255,24 +285,18 @@ def _build_enricher_from_request(request: Request) -> AIEnricherService:
     """Resolve server-default or session BYOK headers safely without logging credentials."""
     provider_hdr = (request.headers.get("X-SpecCraft-AI-Provider") or "").strip().lower()
     key_hdr = (request.headers.get("X-SpecCraft-AI-Key") or "").strip()
-    ollama_hdr = (request.headers.get("X-SpecCraft-Ollama-Url") or "").strip()
-
     if not provider_hdr or provider_hdr == "server":
-        return get_enricher_service()
+        return AIEnricherService(ai_provider="", api_key="", ai_base_url="")
 
     if provider_hdr == "ollama":
-        try:
-            clean_url = validate_local_ai_url(ollama_hdr)
-        except ValueError as err:
-            return AIEnricherService(ai_provider="local", explicit_provider_error=str(err))
-        return AIEnricherService(ai_base_url=clean_url, api_key="", ai_provider="local")
+        raise HTTPException(403, "Local provider proxy is unavailable on the public API.")
 
     if provider_hdr in {"gemini", "openai"}:
         return AIEnricherService(ai_base_url="", api_key=key_hdr, ai_provider=provider_hdr)
 
     return AIEnricherService(
-        ai_provider=provider_hdr,
-        explicit_provider_error=f"Unsupported AI provider '{provider_hdr}'.",
+        ai_provider="", api_key="", ai_base_url="",
+        explicit_provider_error="Unsupported AI provider.",
     )
 
 
@@ -358,8 +382,7 @@ async def parse_codebase(
                 detail=f"Archive rejected (Security Guard): {d.message}",
             )
 
-    result = get_overlay_store(project_id).apply_to_extraction_result(result)
-    return result.model_dump()
+    return {**result.model_dump(), "source_fingerprint": hashlib.sha256(file_bytes if file is not None else code.encode()).hexdigest()}
 
 
 @api_router.post(
@@ -371,8 +394,7 @@ async def parse_code_json(payload: CodeParseRequest) -> Dict[str, Any]:
     """Extract routes from a JSON body containing code string."""
     extractor = RouteExtractor()
     result = extractor.extract_from_code_string(payload.code, filename=payload.filename)
-    result = get_overlay_store(payload.project_id).apply_to_extraction_result(result)
-    return result.model_dump()
+    return {**result.model_dump(), "source_fingerprint": hashlib.sha256(payload.code.encode()).hexdigest()}
 
 
 @api_router.post(
@@ -389,16 +411,13 @@ async def parse_github_repo(payload: GitHubParseRequest) -> Dict[str, Any]:
 
     zip_url = f"https://api.github.com/repos/{owner}/{repo}/zipball"
     if ref:
-        zip_url = f"{zip_url}/{ref}"
+        zip_url = f"{zip_url}/{quote(ref, safe='')}"
 
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "SpecCraft-AI"}
-    token = os.getenv("GITHUB_TOKEN", "").strip()
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
 
     try:
         async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-            resp = await client.get(zip_url, headers=headers)
+            resp = await github_read(client, zip_url, headers)
     except httpx.HTTPError as err:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -426,8 +445,7 @@ async def parse_github_repo(payload: GitHubParseRequest) -> Dict[str, Any]:
         if d.code.value == "SC-E002":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=d.message)
 
-    result = get_overlay_store(payload.project_id).apply_to_extraction_result(result)
-    return result.model_dump()
+    return {**result.model_dump(), "source_fingerprint": hashlib.sha256(resp.content).hexdigest()}
 
 
 @api_router.post(
@@ -452,9 +470,6 @@ async def compare_github_pr(payload: GitHubPRCompareRequest) -> Dict[str, Any]:
         pr_num = payload.pr_number
 
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "SpecCraft-AI"}
-    token = os.getenv("GITHUB_TOKEN", "").strip()
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
 
     base_ref = (payload.base_ref or "").strip() or None
     head_ref = (payload.head_ref or "").strip() or None
@@ -465,7 +480,7 @@ async def compare_github_pr(payload: GitHubPRCompareRequest) -> Dict[str, Any]:
         if pr_num and (not base_ref or not head_ref):
             pr_url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{pr_num}"
             try:
-                pr_resp = await client.get(pr_url, headers=headers)
+                pr_resp = await github_read(client, pr_url, headers, 1024 * 1024)
             except httpx.HTTPError as err:
                 raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to query GitHub PR: {err}")
             if pr_resp.status_code == 404:
@@ -492,9 +507,9 @@ async def compare_github_pr(payload: GitHubPRCompareRequest) -> Dict[str, Any]:
             )
 
         async def fetch_zip(ref_name: str) -> bytes:
-            z_url = f"https://api.github.com/repos/{owner}/{repo}/zipball/{ref_name}"
+            z_url = f"https://api.github.com/repos/{owner}/{repo}/zipball/{quote(ref_name, safe='')}"
             try:
-                r = await client.get(z_url, headers=headers)
+                r = await github_read(client, z_url, headers)
             except httpx.HTTPError as err:
                 raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Failed to download '{ref_name}': {err}")
             if r.status_code == 404:
@@ -514,26 +529,28 @@ async def compare_github_pr(payload: GitHubPRCompareRequest) -> Dict[str, Any]:
     base_res = extractor.extract_from_zip(base_bytes)
     head_res = extractor.extract_from_zip(head_bytes)
 
+    if any(d.code.value == "SC-E002" for result in (base_res, head_res) for d in result.diagnostics):
+        raise HTTPException(400, "Unsafe GitHub archive rejected.")
     base_spec = OpenAPIGenerator(title=f"{owner}/{repo} ({base_ref})").generate(base_res)
     head_spec = OpenAPIGenerator(title=f"{owner}/{repo} ({head_ref})").generate(head_res)
     diff_report = SpecDiffEngine().compare(base_spec, head_spec).model_dump()
 
     summary = diff_report.get("summary", {})
     breaking_lines = [
-        f"- **BREAKING** `{c.get('method', '').upper()} {c.get('path', '/')}`: {c.get('description', '')}"
+        f"- **BREAKING** {markdown_field(c['method'].upper())} {markdown_field(c['path'])}: {markdown_field(c['description'])}"
         for c in diff_report.get("changes", [])
         if c.get("is_breaking")
     ][:10]
     md_lines = [
         f"## SpecCraft AI — Read-Only API Contract Review (`{owner}/{repo}`)",
-        f"- **Base**: `{base_ref}`" + (f" (`{base_sha[:7]}`)" if base_sha else ""),
-        f"- **Head**: `{head_ref}`" + (f" (`{head_sha[:7]}`)" if head_sha else ""),
+        f"- **Base**: {markdown_field(base_ref)}" + (f" ({markdown_field(base_sha[:7])})" if base_sha else ""),
+        f"- **Head**: {markdown_field(head_ref)}" + (f" ({markdown_field(head_sha[:7])})" if head_sha else ""),
         f"- **Summary**: {summary.get('total_changes', 0)} change(s) — **{summary.get('breaking_changes', 0)} breaking**, {summary.get('non_breaking_changes', 0)} non-breaking",
     ]
     if breaking_lines:
         md_lines.extend(["", "### Breaking Changes", *breaking_lines])
     if diff_report.get("coverage_notes"):
-        md_lines.extend(["", "### Coverage Notes", *[f"- {n}" for n in diff_report["coverage_notes"][:5]]])
+        md_lines.extend(["", "### Coverage Notes", *[f"- {markdown_field(n)}" for n in diff_report["coverage_notes"][:5]]])
 
     return {
         "read_only": True,
@@ -551,50 +568,15 @@ async def compare_github_pr(payload: GitHubPRCompareRequest) -> Dict[str, Any]:
     }
 
 
+@api_router.post("/github/comment-preview")
 @api_router.post(
     "/github/pr-review",
-    summary="Post Mobile Approve/Block Decisions to a GitHub Pull Request",
-    response_model=Dict[str, Any],
+    summary="Preview a GitHub comment locally",
 )
-async def post_github_pr_review(payload: GitHubPRReviewRequest) -> Dict[str, Any]:
-    """Post formatted Markdown Approve/Block summary back to a GitHub PR comment thread."""
-    if not _GITHUB_SEGMENT_RE.match(payload.owner) or not _GITHUB_SEGMENT_RE.match(payload.repo):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid owner or repo name.")
-
-    comment_md = format_pr_review_markdown(payload.decisions, payload.summary_note)
-    token = (payload.github_token or os.getenv("GITHUB_TOKEN") or "").strip()
-    if not token:
-        return {
-            "posted": False,
-            "reason": "Missing GITHUB_TOKEN (preview generated safely without posting).",
-            "comment_markdown": comment_md,
-        }
-
-    url = f"https://api.github.com/repos/{payload.owner}/{payload.repo}/issues/{payload.pr_number}/comments"
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "Authorization": f"Bearer {token}",
-        "User-Agent": "SpecCraft-AI",
-    }
-    try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.post(url, headers=headers, json={"body": comment_md})
-        if resp.status_code >= 400:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"GitHub PR comment failed (HTTP {resp.status_code}): {resp.text[:200]}",
-            )
-        data = resp.json()
-        return {
-            "posted": True,
-            "comment_url": data.get("html_url"),
-            "comment_markdown": comment_md,
-        }
-    except httpx.HTTPError as err:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Failed to contact GitHub API: {err}",
-        )
+async def preview_github_pr_review(payload: GitHubPRReviewRequest) -> Dict[str, Any]:
+    decisions = [item.model_dump() for item in payload.decisions]
+    return {"posted": False, "reason": "Preview only. No comment was posted.",
+            "comment_markdown": format_pr_review_markdown(decisions, payload.summary_note)}
 
 
 @api_router.post(
@@ -650,8 +632,12 @@ async def generate_openapi_spec(payload: GenerateSpecRequest) -> Dict[str, Any]:
 async def validate_openapi_spec(payload: ValidateSpecRequest) -> Dict[str, Any]:
     """Validate an OpenAPI 3.0 specification for structure, $ref integrity, and path parameter parity."""
     validator = OpenAPISchemaValidator()
-    report = validator.validate(payload.spec)
-    return report.model_dump()
+    try:
+        document = SpecDiffEngine._parse_spec_input(payload.spec)
+        check_budget(document)
+        return validator.validate(document).model_dump()
+    except (ValueError, AttributeError, TypeError, RecursionError):
+        raise HTTPException(422, "Invalid OpenAPI document.")
 
 
 @api_router.post(
@@ -663,7 +649,12 @@ async def diff_openapi_specs(payload: DiffRequest) -> Dict[str, Any]:
     """Compare baseline and target OpenAPI specifications and classify breaking vs non-breaking changes."""
     engine = SpecDiffEngine()
     try:
-        report = engine.compare(payload.baseline_spec, payload.target_spec)
+        documents = [engine._parse_spec_input(spec) for spec in (payload.baseline_spec, payload.target_spec)]
+        for document in documents:
+            check_budget(document)
+            if not OpenAPISchemaValidator().validate(document).is_valid:
+                raise ValueError("Comparison input failed OpenAPI validation.")
+        report = engine.compare(*documents)
         return report.model_dump()
     except Exception as ex:
         raise HTTPException(
@@ -816,49 +807,6 @@ async def export_handoff_html(payload: ExportSpecRequest) -> Response:
             "Content-Disposition": 'attachment; filename="client-api-handoff.html"'
         },
     )
-
-
-@api_router.get(
-    "/overlay",
-    summary="Read Saved Non-Destructive Documentation Overlay",
-    response_model=Dict[str, Any],
-)
-async def get_overlay(project_id: Optional[str] = None) -> Dict[str, Any]:
-    """Return all saved entries from speccraft.overlay.json."""
-    return get_overlay_store(project_id).load().model_dump()
-
-
-@api_router.put(
-    "/overlay/entry",
-    summary="Save Documentation Override for a Route",
-    response_model=Dict[str, Any],
-)
-async def upsert_overlay_entry(payload: OverlayUpsertRequest) -> Dict[str, Any]:
-    """Persist human-edited or AI-accepted docs keyed by METHOD /path."""
-    source_val = "ai-accepted" if payload.source == "ai-accepted" else "human"
-    entry = OverlayEntry(
-        operation_id=payload.operation_id,
-        summary=payload.summary,
-        description=payload.description,
-        tags=payload.tags,
-        source=source_val,
-    )
-    doc = get_overlay_store(payload.project_id).upsert_entry(payload.method, payload.path, entry)
-    return {
-        "key": make_overlay_key(payload.method, payload.path),
-        "overlay": doc.model_dump(),
-    }
-
-
-@api_router.delete(
-    "/overlay/entry",
-    summary="Remove an Orphaned or Stale Overlay Entry",
-    response_model=Dict[str, Any],
-)
-async def delete_overlay_entry(key: str, project_id: Optional[str] = None) -> Dict[str, Any]:
-    """Delete an overlay entry by canonical key (`METHOD /path`)."""
-    doc = get_overlay_store(project_id).delete_entry(key)
-    return {"deleted_key": key, "overlay": doc.model_dump()}
 
 
 @api_router.post(

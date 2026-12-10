@@ -180,6 +180,8 @@ class DiffChangeRecord(BaseModel):
     """Represents a single detected difference between two OpenAPI specifications."""
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
+    id: str = ""
+    affected_operations: List[str] = Field(default_factory=list)
     change_type: ChangeType = Field(description="Machine-readable change category")
     path: str = Field(description="Endpoint URL path")
     method: str = Field(description="HTTP method (e.g. 'get', 'post')")
@@ -212,6 +214,8 @@ class DiffReport(BaseModel):
     """Full report returned by the SpecDiffEngine."""
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
+    baseline_id: str = ""
+    target_id: str = ""
     summary: DiffSummary = Field(default_factory=DiffSummary)
     changes: List[DiffChangeRecord] = Field(default_factory=list)
     coverage_notes: List[str] = Field(

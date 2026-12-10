@@ -8,21 +8,24 @@ import CodebaseImportPage from "./pages/CodebaseImportPage.jsx";
 import ExportCenterPage from "./pages/ExportCenterPage.jsx";
 import SpecificationDiffPage from "./pages/SpecificationDiffPage.jsx";
 import SpecificationEditorPage from "./pages/SpecificationEditorPage.jsx";
-import { checkBackendHealth, deleteOverlayEntry, saveOverlayEntry } from "./services/apiClient.js";
+import { checkBackendHealth, validateOpenApiSpec } from "./services/apiClient.js";
 import { getEndpointKey } from "./utils/aiHelpers.js";
 import { applySelectedAiPatchEdits } from "./utils/aiPatch.js";
-import { loadState, createDefaultState, saveState, getStorageWarning } from "./utils/localStorage.js";
+import { createDefaultState, getStorageWarning } from "./utils/localStorage.js";
 import { appendVersionSnapshot, createVersionSnapshot } from "./utils/projectHistory.js";
 import {
   createWorkspace,
   deleteWorkspace,
   duplicateWorkspace,
   listWorkspaces,
+  loadActiveWorkspace,
+  workspaceRecovery,
   renameWorkspace,
   switchWorkspace,
   syncActiveWorkspaceState,
 } from "./utils/workspaces.js";
-import { applyImport, applyDraft, emptyMetadata } from "./utils/projectState.js";
+import { applyImport, applyDraft, applyEndpointDocs, emptyMetadata } from "./utils/projectState.js";
+import { downloadTextFile } from "./utils/fileHelpers.js";
 import { updateEndpointMetadata } from "./utils/routeHelpers.js";
 
 const WAKE_BUDGET_SECONDS = 50;
@@ -101,7 +104,7 @@ function createDefaultExplorerState(endpoints = []) {
 }
 
 export default function App() {
-  const [state, setState] = useState(() => loadState());
+  const [state, setState] = useState(loadActiveWorkspace);
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
   const [activeScreen, setActiveScreenState] = useState(() =>
     typeof window !== "undefined" ? resolveScreenFromHash(window.location.hash) : "import"
@@ -129,9 +132,8 @@ export default function App() {
   function commit(next) {
     currentState.current = next;
     setState(next);
-    const result = saveState(next);
+    const result = syncActiveWorkspaceState(next, workspaces.find(item => item.isActive)?.id);
     if (result.ok) {
-      syncActiveWorkspaceState(next);
       setWorkspaces(listWorkspaces());
     }
     setStorageError(
@@ -185,6 +187,7 @@ export default function App() {
     setExplorerState(createDefaultExplorerState(currentState.current.endpoints || []));
     setLastPatchUndo(null);
     setAiEndpointCleared(false);
+    setAiExternalPrompt(null);
   }, [activeProjectId]);
 
   // Keep selectedKey valid if endpoints update within the same project
@@ -306,6 +309,7 @@ export default function App() {
 
   function handleParseSuccess(incoming) {
     const previous = currentState.current;
+    if (previous !== state) return { ok: false, error: "Project changed during import. Retry." };
     if (previous.endpoints.length || previous.draft || previous.specs?.["parsed-preview"]) {
       const same = previous.project.origin === incoming.origin;
       const oldKeys = new Set(previous.endpoints.map((ep) => `${ep.method} ${ep.path}`));
@@ -326,35 +330,31 @@ export default function App() {
     return commit(applyImport(previous, incoming, crypto.randomUUID()));
   }
 
-  function handleUpdateEndpoint(updatedEndpoint) {
-    const { _overlaySource = "human", ...cleanEndpoint } = updatedEndpoint;
-    const updatedEndpoints = updateEndpointMetadata(state.endpoints, cleanEndpoint);
-    const nextState = {
-      ...state,
-      endpoints: updatedEndpoints,
-    };
-    const result = commit({
-      ...nextState,
-      diff: null,
-      project: { ...nextState.project, sourceRevision: crypto.randomUUID() },
-    });
-    saveOverlayEntry(cleanEndpoint, _overlaySource, state.project.projectId).then((res) => {
-      if (!res.ok) toast.warning("Metadata retained locally; backend overlay was not saved.");
-    });
-    return result;
+  async function saveEndpointDocs(endpoints) {
+    if (state !== currentState.current) return { ok: false, error: "Workspace changed. Retry the edit." };
+    try {
+      let next = applyEndpointDocs(state, endpoints);
+      if (next.draft && next.draft !== state.draft) {
+        if (state.draft?.format === "yaml" && !window.confirm("Save metadata as JSON? This converts the YAML draft and removes YAML comments.")) {
+          return { ok: false, error: "Metadata edit cancelled." };
+        }
+        const result = await validateOpenApiSpec(next.specs["parsed-preview"]);
+        if (state !== currentState.current) return { ok: false, error: "Workspace changed. Retry the edit." };
+        if (!result.ok || !result.report?.is_valid) return { ok: false, error: result.error || "Metadata failed validation." };
+        next = { ...next, draft: { ...next.draft, status: "valid", report: result.report } };
+      }
+      return commit(next);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
   }
 
-  function handleBulkUpdateEndpoints(updatedEndpoints = []) {
-    const cleanEndpoints = updatedEndpoints.map(({ _overlaySource, ...rest }) => rest);
-    const nextState = {
-      ...state,
-      endpoints: cleanEndpoints,
-    };
-    return commit({
-      ...nextState,
-      diff: null,
-      project: { ...nextState.project, sourceRevision: crypto.randomUUID() },
-    });
+  function handleUpdateEndpoint({ _overlaySource, ...endpoint }) {
+    return saveEndpointDocs(updateEndpointMetadata(state.endpoints, endpoint));
+  }
+
+  function handleBulkUpdateEndpoints(endpoints) {
+    return saveEndpointDocs(endpoints.map(({ _overlaySource, ...endpoint }) => endpoint));
   }
 
   function handleDismissOrphanedKey(key) {
@@ -365,10 +365,10 @@ export default function App() {
         orphanedOverlayKeys: parseMetadata.orphanedOverlayKeys.filter((k) => k !== key),
       },
     });
-    deleteOverlayEntry(key, state.project.projectId);
   }
 
   function handleReset() {
+    if (storageError) return toast.warning(storageError);
     if (!window.confirm("Reset the workspace and discard its specification and draft?")) return;
     setWorkspaceEpoch((value) => value + 1);
     setFocusMode(false);
@@ -378,6 +378,7 @@ export default function App() {
   }
 
   function handleCreateWorkspace(title) {
+    if (storageError) return toast.warning(storageError);
     const res = createWorkspace(title);
     if (!res.ok) return toast.warning(res.error);
     currentState.current = res.state;
@@ -390,6 +391,7 @@ export default function App() {
   }
 
   function handleSwitchWorkspace(workspaceId) {
+    if (storageError) return toast.warning(storageError);
     const res = switchWorkspace(workspaceId);
     if (!res.ok) return toast.warning(res.error);
     currentState.current = res.state;
@@ -401,6 +403,7 @@ export default function App() {
   }
 
   function handleRenameWorkspace(workspaceId, newTitle) {
+    if (storageError) return toast.warning(storageError);
     const res = renameWorkspace(workspaceId, newTitle);
     if (!res.ok) return toast.warning(res.error);
     if (res.activeState) {
@@ -411,6 +414,7 @@ export default function App() {
   }
 
   function handleDuplicateWorkspace(workspaceId) {
+    if (storageError) return toast.warning(storageError);
     const res = duplicateWorkspace(workspaceId);
     if (!res.ok) return toast.warning(res.error);
     currentState.current = res.state;
@@ -422,6 +426,7 @@ export default function App() {
   }
 
   function handleDeleteWorkspace(workspaceId) {
+    if (storageError) return toast.warning(storageError);
     const res = deleteWorkspace(workspaceId);
     if (!res.ok) return toast.warning(res.error);
     currentState.current = res.activeState;
@@ -432,8 +437,12 @@ export default function App() {
     toast.info("Deleted workspace; remaining workspaces preserved.");
   }
 
-  function handleApplyAiPatch(patch, selectedEditIds) {
+  async function handleApplyAiPatch(patch, selectedEditIds) {
     const prev = currentState.current;
+    if (prev !== state || (prev.draft && prev.draft.status !== "valid")) {
+      toast.warning("Validate the latest draft before applying this patch.");
+      return { ok: false, error: "Draft or project changed." };
+    }
     const activeSpec = prev.specs?.["parsed-preview"] || null;
     const result = applySelectedAiPatchEdits({
       patch,
@@ -454,17 +463,20 @@ export default function App() {
       appliedCount: result.appliedCount,
     };
 
+    let report = null;
+    if (result.nextSpec) {
+      const checked = await validateOpenApiSpec(result.nextSpec);
+      if (prev !== currentState.current) return { ok: false, error: "Project changed during validation. Review the latest revision." };
+      if (!checked.ok || !checked.report?.is_valid) return { ok: false, error: checked.error || "Patch failed specification validation." };
+      report = checked.report;
+    }
     const nextSpecText = result.nextSpec ? JSON.stringify(result.nextSpec, null, 2) : prev.draft?.text || "";
     const nextDraft = result.nextSpec
       ? {
           format: "json",
           text: nextSpecText,
           status: "valid",
-          validation: {
-            is_valid: true,
-            errors: [],
-            warnings: prev.draft?.validation?.warnings || [],
-          },
+          report,
         }
       : prev.draft;
 
@@ -496,7 +508,7 @@ export default function App() {
         specRevision: nextRev,
       },
     });
-    setLastPatchUndo(undoSnapshot);
+    setLastPatchUndo({ ...undoSnapshot, appliedRevision: nextRev });
     toast.success(`Applied ${result.appliedCount} approved AI documentation edit(s).`);
     return result;
   }
@@ -504,6 +516,7 @@ export default function App() {
   function handleUndoAiPatch() {
     if (!lastPatchUndo) return;
     const prev = currentState.current;
+    if (prev.project.specRevision !== lastPatchUndo.appliedRevision) return toast.warning("Newer edits prevent undoing this patch.");
     const { snapshot, draft: prevDraft, specRevision: prevRev } = lastPatchUndo;
     const nextSpecs = snapshot?.spec
       ? { ...prev.specs, "parsed-preview": snapshot.spec }
@@ -543,6 +556,7 @@ export default function App() {
       return;
     }
     const existingVersions = Array.isArray(prev.versions) ? prev.versions : [];
+    if (prev.draft?.status !== "valid") return toast.warning("Validate the current draft first.");
     const snapshot = createVersionSnapshot({
       spec: activeSpec,
       project: prev.project,
@@ -562,15 +576,29 @@ export default function App() {
     }
   }
 
-  function handleRestoreVersion(version) {
+  async function downloadVersion(version) {
+    const result = await validateOpenApiSpec(version.spec);
+    if (state !== currentState.current) return;
+    if (!result.report?.is_valid) return toast.warning("Unable to validate the selected historical snapshot.");
+    const metadata = { status: "historical", snapshotId: version.id, specRevision: version.specRevision,
+      sourceRevision: version.sourceRevision, validation: result.report };
+    if (!window.confirm("Download historical snapshot " + version.label + " with its recorded source revision?")) return;
+    downloadTextFile(JSON.stringify({ spec: version.spec, provenance: metadata }, null, 2), "historical-" + version.id + ".json", "application/json");
+  }
+
+  async function handleRestoreVersion(version) {
     if (!version?.spec) return;
     const prev = currentState.current;
+    if (!window.confirm("Restore this snapshot as a new revision and replace the current draft?")) return;
+    const checked = await validateOpenApiSpec(version.spec);
+    if (prev !== currentState.current) return toast.warning("Workspace changed during validation. Select the snapshot again.");
+    if (!checked.ok || !checked.report?.is_valid) return toast.warning(checked.error || "Snapshot failed validation. Current draft retained.");
     const restoredText = JSON.stringify(version.spec, null, 2);
     const nextDraft = {
       format: "json",
       text: restoredText,
       status: "valid",
-      validation: { is_valid: true, errors: [], warnings: [] },
+      report: checked.report,
     };
     const nextState = applyDraft(prev, nextDraft, version.spec);
     const nextRev = Math.max(
@@ -579,7 +607,7 @@ export default function App() {
     );
     commit({
       ...nextState,
-      project: { ...nextState.project, specRevision: nextRev },
+      project: { ...nextState.project, specRevision: nextRev, specSourceRevision: version.sourceRevision },
     });
     toast.success(`Restored '${version.label}' as new revision ${nextRev} (prior history preserved).`);
   }
@@ -705,7 +733,7 @@ export default function App() {
         endpoints={state.endpoints || []}
         schemas={parseMetadata.schemas}
         spec={state.specs?.["parsed-preview"] || null}
-        validationReport={state.draft?.validation || null}
+        validationReport={state.draft?.report || null}
         activeEndpoint={activeEndpointForAi}
         externalPrompt={aiExternalPrompt}
         onClearActiveEndpoint={() => setAiEndpointCleared(true)}
@@ -744,7 +772,8 @@ export default function App() {
       <main id="main-content" tabIndex={-1} className="sc-main-content">
         {storageError && (
           <div className="alert alert-danger m-3 mb-0" role="alert">
-            {storageError}
+            {storageError}{" "}
+            <button onClick={() => downloadTextFile(JSON.stringify(workspaceRecovery(currentState.current), null, 2), "speccraft-recovery.json", "application/json")}>Download recovery copy</button>
           </div>
         )}
         {activeScreen !== "editor" && state.draft && state.draft.status !== "valid" && (
@@ -760,7 +789,7 @@ export default function App() {
           </div>
         )}
 
-        <div key={activeScreen} className="sc-page-container sc-screen-enter">
+        <div key={[activeScreen, workspaceEpoch, state.project.projectId].join(":")} className="sc-page-container sc-screen-enter">
           {activeScreen === "import" && (
             <CodebaseImportPage
               key={`${state.project.projectId}:${workspaceEpoch}`}
@@ -840,6 +869,8 @@ export default function App() {
             <SpecificationEditorPage
               endpoints={state.endpoints || []}
               schemas={parseMetadata.schemas}
+              project={state.project}
+              generatedBase={parseMetadata.generatedSpec}
               initialSpec={state.specs?.["parsed-preview"] || null}
               theme={theme}
               draft={state.draft}
@@ -851,27 +882,31 @@ export default function App() {
               onSaveVersion={handleSaveVersion}
               onRestoreVersion={handleRestoreVersion}
               onCompareVersion={handleCompareVersion}
-              onDraftChange={(draft, document) => commit(applyDraft(currentState.current, draft, document))}
-              onSaveSpec={() =>
-                commit({
-                  ...currentState.current,
-                  project: {
-                    ...currentState.current.project,
-                    specSourceRevision: currentState.current.project.sourceRevision,
-                  },
-                })
-              }
+              onDraftChange={(draft, document, synchronized = false) => {
+                if (state !== currentState.current) return;
+                const next = applyDraft(state, draft, document);
+                if (synchronized) {
+                  next.project.specSourceRevision = state.project.sourceRevision;
+                  next.parseMetadata = { ...next.parseMetadata, generatedSpec: synchronized };
+                }
+                commit(next);
+              }}
               onNavigate={setActiveScreen}
             />
           )}
 
           {activeScreen === "diff" && (
             <SpecificationDiffPage
+              endpoints={state.endpoints}
+              schemas={parseMetadata.schemas}
               currentSpec={state.specs?.["parsed-preview"] || null}
               specRevision={currentSpecRevision}
               versions={state.versions || []}
               savedDiff={state.diff}
-              onDiffChange={(diff) => commit({ ...currentState.current, diff })}
+              onDiffChange={(diff) => {
+                const current = currentState.current;
+                if (state.project === current.project) commit({ ...current, diff });
+              }}
               onAskAiAboutChange={(change) => {
                 setAiExternalPrompt({
                   id: Date.now(),
@@ -883,6 +918,11 @@ export default function App() {
             />
           )}
 
+          {activeScreen === "export" && state.versions?.length > 0 && (
+            <details><summary>Export a saved historical version</summary>
+              {state.versions.map(version => <button key={version.id} onClick={() => downloadVersion(version)}>{version.label} · revision {version.specRevision}</button>)}
+            </details>
+          )}
           {activeScreen === "export" && state.draft && state.draft.status !== "valid" && (
             <div className="alert alert-warning">
               Exports blocked: repair or validate your draft in Specification first.
@@ -890,6 +930,9 @@ export default function App() {
           )}
           {activeScreen === "export" && (!state.draft || state.draft.status === "valid") && (
             <ExportCenterPage
+              key={[currentSpecRevision, state.project.sourceRevision, state.project.specSourceRevision].join(":")}
+              project={state.project}
+              draft={state.draft}
               spec={state.specs?.["parsed-preview"] || null}
               endpoints={state.endpoints || []}
               diagnostics={parseMetadata.diagnostics}
@@ -902,7 +945,9 @@ export default function App() {
                   },
                 };
                 if (window.confirm("Replace the active specification with the labeled sample?")) {
-                  commit({ ...nextState, draft: null, diff: null });
+                  commit({ ...nextState, draft: null, diff: null, project: { ...state.project,
+                    sourceKind: state.project.sourceRevision ? state.project.sourceKind : "spec",
+                    specRevision: currentSpecRevision + 1, specSourceRevision: null } });
                 }
               }}
               onNavigate={setActiveScreen}

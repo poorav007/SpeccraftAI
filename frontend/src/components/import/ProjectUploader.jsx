@@ -295,9 +295,10 @@ export default function ProjectUploader({
         const saved = onParseSuccess?.({
           origin,
           projectId,
-          ref: githubRef.trim(),
+          ref: mode === "github" ? githubRef.trim() : null,
           endpoints: finalEndpoints,
           openApiSpec: null,
+          fingerprint: extractedData.source_fingerprint,
           schemas: extractedData.schemas || {},
           diagnostics: mergedDiagnostics,
           orphanedOverlayKeys: extractedData.orphaned_overlay_keys || [],

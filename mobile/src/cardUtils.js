@@ -37,7 +37,7 @@ export function recordSwipeDecision(decisionsMap, card, decision, timestamp = ne
   if (!card || !card.endpoint) return next;
   next[card.endpoint] = {
     endpoint: card.endpoint,
-    severity: card.severity || "non_breaking",
+    severity: card.severity || "unknown",
     one_line_impact: card.one_line_impact || "",
     decision: decision === "approved" ? "approved" : "blocked",
     decided_at: timestamp,
@@ -109,11 +109,11 @@ export function parsePrTarget(rawInput) {
 }
 
 /**
- * Post persisted Approve/Block swipe decisions back to a GitHub PR via backend bridge.
+ * Format a comment preview without posting to GitHub.
  */
-export async function postDecisionsToGithubPr(
+export async function previewGithubComment(
   lanInput,
-  { owner, repo, prNumber, decisions, token = null, timeoutMs = 25000 }
+  { owner, repo, prNumber, decisions, timeoutMs = 25000 }
 ) {
   const baseUrl = normalizeLanBaseUrl(lanInput);
   if (!baseUrl) {
@@ -124,7 +124,7 @@ export async function postDecisionsToGithubPr(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(`${baseUrl}/api/github/pr-review`, {
+    const res = await fetch(`${baseUrl}/api/github/comment-preview`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -132,14 +132,13 @@ export async function postDecisionsToGithubPr(
         repo,
         pr_number: prNumber,
         decisions: Object.values(decisions || {}),
-        github_token: token || null,
       }),
       signal: controller.signal,
     });
     clearTimeout(timer);
     const body = await res.json();
     if (!res.ok) {
-      return { ok: false, error: body.detail || `GitHub PR post failed (${res.status})` };
+      return { ok: false, error: body.detail || `Comment preview failed (${res.status})` };
     }
     return { ok: true, data: body };
   } catch (err) {

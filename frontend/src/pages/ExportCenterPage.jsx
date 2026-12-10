@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, CheckCircle2, Sparkles } from "lucide-react";
+import { analyzeDocumentationQuality } from "../utils/docQuality.js";
 import ExportControls from "../components/export/ExportControls.jsx";
 import { SAMPLE_SHOP_V1 } from "../config/sampleSpecs.js";
 import {
@@ -28,11 +29,16 @@ import {
  */
 export default function ExportCenterPage({
   spec = null,
+  project = {},
+  draft = null,
   endpoints = [],
   diagnostics = [],
   onLoadSampleSpec,
   onNavigate,
 }) {
+  const [validationError, setValidationError] = useState(null);
+  const [outdatedAcknowledged, setOutdatedAcknowledged] = useState(false);
+  const stale = Boolean(project.sourceRevision && project.specSourceRevision !== project.sourceRevision);
   const [activeTab, setActiveTab] = useState("json");
   const [yamlText, setYamlText] = useState("");
   const [postmanObj, setPostmanObj] = useState(null);
@@ -85,6 +91,8 @@ export default function ExportCenterPage({
       if (yamlRes.ok && yamlRes.yaml) setYamlText(yamlRes.yaml);
       if (postmanRes.ok && postmanRes.collection) setPostmanObj(postmanRes.collection);
       if (valRes.ok && valRes.report) setValidationReport(valRes.report);
+      else if (draft?.report?.is_valid && draft.validatedRevision === project.specRevision) setValidationReport(draft.report);
+      else setValidationError(valRes.error || "Cannot verify this revision.");
     }
 
     hydrateExports();
@@ -135,6 +143,24 @@ export default function ExportCenterPage({
     );
   }
 
+  if (!validationReport?.is_valid) {
+    return <div className="alert alert-warning" role="status">
+      {validationError || validationReport?.errors?.[0]?.message || "Validating this export revision…"}
+      {" "}<button onClick={() => onNavigate("editor")}>Open Specification</button>
+    </div>;
+  }
+  if (stale) {
+    const provenance = { status: "outdated", specRevision: project.specRevision, sourceRevision: project.specSourceRevision,
+      latestSourceRevision: project.sourceRevision, validation: validationReport };
+    return <div className="alert alert-warning">
+      <p>Source changed after this specification was generated. Review and synchronize before releasing.</p>
+      <button onClick={() => onNavigate("editor")}>Review source changes</button>
+      <label><input type="checkbox" checked={outdatedAcknowledged} onChange={e => setOutdatedAcknowledged(e.target.checked)} /> I acknowledge this snapshot is outdated.</label>
+      <button disabled={!outdatedAcknowledged} onClick={() => downloadTextFile(JSON.stringify({ spec: specObject, provenance }, null, 2),
+        "outdated-spec-r" + project.specRevision + ".json", "application/json")}>Download outdated snapshot</button>
+    </div>;
+  }
+  const quality = analyzeDocumentationQuality(specObject, endpoints);
   const pathCount = Object.keys(specObject?.paths || {}).length;
   const schemaCount = Object.keys(specObject?.components?.schemas || {}).length;
   const errorCount = validationReport?.errors?.length ?? 0;
@@ -269,6 +295,12 @@ export default function ExportCenterPage({
         </div>
       </div>
 
+      <p className="small text-secondary">
+        Revision {project.specRevision || 1} · Source {project.sourceRevision || (project.sourceKind === "spec" ? "not applicable" : "unavailable")}
+        {project.sourceRevision && " · Synchronized"} · Extraction {diagnostics.length ? "has diagnostics; coverage may be partial" : project.sourceRevision ? "completed" : "unavailable"}
+        {" · Syntax valid · Documentation checks "}{quality.passedChecks}/{quality.totalApplicable}
+        {" · Runtime unverified · Review unconfirmed"}
+      </p>
       {statusNotice && (
         <div className={`alert alert-${statusNotice.type} py-2 small mb-3`} role="status" aria-live="polite">
           {statusNotice.text}

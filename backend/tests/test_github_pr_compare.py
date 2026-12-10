@@ -28,7 +28,8 @@ def test_github_pr_compare_rejects_identical_refs():
     assert "identical" in res.json()["detail"].lower()
 
 
-def test_github_pr_compare_success_and_error_states():
+def test_github_pr_compare_success_and_error_states(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "fixture-only")
     base_zip = _make_zip_bytes(
         "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/items')\ndef list_items():\n    return []\n"
     )
@@ -37,6 +38,8 @@ def test_github_pr_compare_success_and_error_states():
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
+        assert "authorization" not in request.headers
+        assert request.method == "GET"
         url = str(request.url)
         if url.endswith("/pulls/42"):
             return httpx.Response(

@@ -152,6 +152,7 @@ export function updateEndpointMetadata(endpoints = [], updatedMetadata = {}) {
       tags: Array.isArray(updatedMetadata.tags)
         ? updatedMetadata.tags.map((t) => t.trim()).filter(Boolean)
         : ep.tags,
+      provenance: updatedMetadata.provenance || ep.provenance,
       is_customized: true,
     };
   });

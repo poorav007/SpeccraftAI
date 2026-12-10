@@ -103,7 +103,7 @@ class OpenAPISchemaValidator:
 
                 for method_str, op in path_item.items():
                     # Skip parameters defined at path level
-                    if method_str == "parameters":
+                    if method_str in {"parameters", "servers", "summary", "description", "$ref"} or method_str.startswith("x-"):
                         continue
 
                     if method_str.lower() not in VALID_METHODS:
@@ -146,7 +146,7 @@ class OpenAPISchemaValidator:
                             operation_ids.add(op_id)
 
                     # Check path parameter parity
-                    params = op.get("parameters", [])
+                    params = [*(path_item.get("parameters") or []), *(op.get("parameters") or [])]
                     declared_path_params: Set[str] = set()
                     if isinstance(params, list):
                         for p_idx, p in enumerate(params):

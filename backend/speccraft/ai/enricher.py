@@ -88,7 +88,7 @@ class DiffChangeCard(BaseModel):
     """Mobile-ready swipe review card derived deterministically from DiffChangeRecord."""
 
     endpoint: str
-    severity: Literal["breaking", "non_breaking"]
+    severity: Literal["breaking", "non_breaking", "potentially_breaking", "documentation_only", "unknown"]
     one_line_impact: str
     before: str
     after: str
@@ -205,6 +205,8 @@ def _extract_before_after(change: Dict[str, Any]) -> Tuple[str, str]:
 
     details = change.get("details") or {}
     if isinstance(details, dict):
+        if "previous" in details and "current" in details:
+            return _format_value_preview(details["previous"]), _format_value_preview(details["current"])
         if "old" in details or "new" in details:
             return (
                 _format_value_preview(details.get("old")),
@@ -400,7 +402,7 @@ class OfflineFallbackEnricher:
             risk_level: Literal["low", "medium", "high"] = "high" if breaking >= 3 else "medium"
             exec_summary = (
                 f"Detected {total} API changes including {breaking} breaking change(s) "
-                f"and {non_breaking} non-breaking update(s). Consumer coordination is required."
+                f"and {non_breaking} other update(s). Consumer coordination is required."
             )
             migration_steps = [
                 f"Review breaking change on {c.get('method', '').upper()} {c.get('path', '/')}: "
@@ -411,7 +413,7 @@ class OfflineFallbackEnricher:
         elif total > 0:
             risk_level = "low"
             exec_summary = (
-                f"Detected {total} non-breaking API change(s). Backward compatibility is preserved."
+                f"Detected {total} change(s) with no confirmed breaking classification. Inspect coverage and uncertainty."
             )
             migration_steps = ["No breaking client updates required; regenerate SDKs if desired."]
         else:
@@ -657,9 +659,9 @@ def _build_deterministic_cards(
         method = str(change.get("method") or "").upper()
         path = str(change.get("path") or "/")
         endpoint = f"{method} {path}".strip()
-        severity: Literal["breaking", "non_breaking"] = (
-            "breaking" if change.get("is_breaking") else "non_breaking"
-        )
+        severity = change.get("severity")
+        if severity not in {"breaking", "non_breaking", "potentially_breaking", "documentation_only", "unknown"}:
+            severity = "breaking" if change.get("is_breaking") else "unknown"
         before, after = _extract_before_after(change)
 
         ai_impact = ""
