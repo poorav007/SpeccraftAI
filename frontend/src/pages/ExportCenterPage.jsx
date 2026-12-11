@@ -295,12 +295,24 @@ export default function ExportCenterPage({
         </div>
       </div>
 
-      <p className="small text-secondary">
+      <p className="small text-secondary mb-2">
         Revision {project.specRevision || 1} · Source {project.sourceRevision || (project.sourceKind === "spec" ? "not applicable" : "unavailable")}
-        {project.sourceRevision && " · Synchronized"} · Extraction {diagnostics.length ? "has diagnostics; coverage may be partial" : project.sourceRevision ? "completed" : "unavailable"}
-        {" · Syntax valid · Documentation checks "}{quality.passedChecks}/{quality.totalApplicable}
-        {" · Runtime unverified · Review unconfirmed"}
+        {project.sourceRevision && !stale && " · Synchronized"}
+        {stale && " · Stale snapshot"}
+        {" · Syntax "}{errorCount === 0 ? "valid" : `${errorCount} error(s)`}
+        {" · Docs "}{quality.passedChecks}/{quality.totalApplicable}
       </p>
+
+      <div className="sc-card p-3 mb-3 small d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div className="d-flex flex-wrap align-items-center gap-2">
+          <span className={`badge border ${errorCount === 0 && !stale ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning-emphasis"}`}>
+            {errorCount === 0 && !stale ? "Draft Validated (Review Unconfirmed)" : "Non-Release Draft Export"}
+          </span>
+          <span className="text-muted">
+            <strong>Download:</strong> OpenAPI JSON/YAML, Postman, SDKs, Mock · <strong>Handoff:</strong> Report, HTML/PDF, ZIP · <strong>Publish:</strong> Unavailable (no hosted target configured)
+          </span>
+        </div>
+      </div>
       {statusNotice && (
         <div className={`alert alert-${statusNotice.type} py-2 small mb-3`} role="status" aria-live="polite">
           {statusNotice.text}

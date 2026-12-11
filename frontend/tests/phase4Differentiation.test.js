@@ -5,8 +5,12 @@ import {
   normalizeVersions,
 } from "../src/utils/projectHistory.js";
 import { detectDocumentationDrift } from "../src/utils/driftDetector.js";
-import { buildApiDependencyGraph } from "../src/utils/dependencyGraph.js";
-import { validateRuntimeResponse } from "../src/utils/contractVerifier.js";
+import { buildApiDependencyGraph, getSchemaDependentOperations } from "../src/utils/dependencyGraph.js";
+import {
+  redactEvidencePreview,
+  validateRuntimeRequest,
+  validateRuntimeResponse,
+} from "../src/utils/contractVerifier.js";
 
 describe("Phase 4 Differentiation Utilities", () => {
   it("creates, trims, and normalizes project version snapshots safely", () => {
@@ -176,5 +180,45 @@ describe("Phase 4 Differentiation Utilities", () => {
         bodyText: JSON.stringify("hello"),
       }).verdict
     ).toBe("inconclusive");
+
+    expect(
+      validateRuntimeResponse({
+        endpoint: ep,
+        spec,
+        status: 200,
+        contentType: "application/json",
+        bodyText: "",
+      }).verdict
+    ).toBe("mismatched");
+
+    const reqCheck = validateRuntimeRequest({
+      endpoint: { method: "post", path: "/orders", request_body: { schema_ref: "#/components/schemas/Order" } },
+      spec,
+      requestBodyText: JSON.stringify({ id: "ord_1", total: "bad" }),
+    });
+    expect(reqCheck.ok).toBe(false);
+    expect(reqCheck.mismatches[0]).toContain("$.total");
+
+    expect(redactEvidencePreview('{"token":"secret123","bearer":"Bearer abc.def"}')).not.toContain("secret123");
+  });
+
+  it("computes schema impact across shared refs and cycles without infinite loops", () => {
+    const graph = buildApiDependencyGraph({
+      endpoints: [
+        { method: "get", path: "/orders", responses: { "200": { schema_ref: "#/components/schemas/Order" } } },
+        { method: "post", path: "/orders", request_body: { schema_ref: "#/components/schemas/Order" } },
+      ],
+      spec: {
+        openapi: "3.0.3",
+        components: {
+          schemas: {
+            Order: { type: "object", properties: { item: { $ref: "#/components/schemas/Item" } } },
+            Item: { type: "object", properties: { parent: { $ref: "#/components/schemas/Order" } } },
+          },
+        },
+      },
+    });
+    const impacted = getSchemaDependentOperations("schema:Item", graph.allEdges, graph.allNodes);
+    expect(impacted.map((n) => n.label).sort()).toEqual(["GET /orders", "POST /orders"]);
   });
 });

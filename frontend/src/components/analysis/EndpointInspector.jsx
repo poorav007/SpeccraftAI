@@ -839,7 +839,12 @@ export default function EndpointInspector({
         )}
 
         {activeTab === "verify" && (
-          <RuntimeVerifierPanel endpoint={endpoint} spec={spec} />
+          <RuntimeVerifierPanel
+            endpoint={endpoint}
+            spec={spec}
+            specRevision={project?.specRevision || 1}
+            onAskAi={onAskAi}
+          />
         )}
       </div>
     </section>

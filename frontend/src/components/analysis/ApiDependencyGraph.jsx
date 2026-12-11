@@ -2,14 +2,14 @@ import React, { useMemo, useState } from "react";
 import ReactFlow, { Background, Controls, MiniMap } from "reactflow";
 import "reactflow/dist/style.css";
 import { List, Network, Search, Sparkles, X } from "lucide-react";
-import { buildApiDependencyGraph } from "../../utils/dependencyGraph.js";
+import { buildApiDependencyGraph, getSchemaDependentOperations } from "../../utils/dependencyGraph.js";
 
 const NODE_STYLE_BY_KIND = {
-  module: { background: "var(--sc-elevated)", border: "1.5px solid #6366f1", color: "var(--sc-text-primary)" },
+  module: { background: "var(--sc-elevated)", border: "1.5px solid var(--sc-border-hover)", color: "var(--sc-text-primary)" },
   endpoint: { background: "var(--sc-accent-subtle)", border: "1.5px solid var(--sc-accent)", color: "var(--sc-text-primary)", fontWeight: 600 },
-  schema: { background: "var(--sc-surface)", border: "1.5px solid #10b981", color: "var(--sc-text-primary)" },
-  unknown_schema: { background: "var(--sc-surface)", border: "1.5px dashed #f59e0b", color: "var(--sc-text-primary)" },
-  security: { background: "var(--sc-surface)", border: "1.5px solid #ec4899", color: "var(--sc-text-primary)" },
+  schema: { background: "var(--sc-surface)", border: "1.5px solid var(--sc-get)", color: "var(--sc-text-primary)" },
+  unknown_schema: { background: "var(--sc-surface)", border: "1.5px dashed var(--sc-put)", color: "var(--sc-text-primary)" },
+  security: { background: "var(--sc-surface)", border: "1.5px solid var(--sc-patch)", color: "var(--sc-text-primary)" },
 };
 
 /**
@@ -25,6 +25,7 @@ export default function ApiDependencyGraph({
   onAskAiAboutNode,
 }) {
   const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState("ALL");
   const [focusNodeId, setFocusNodeId] = useState(null);
   const [selectedNode, setSelectedNode] = useState(null);
   const [viewMode, setViewMode] = useState("graph"); // "graph" | "list"
@@ -36,11 +37,19 @@ export default function ApiDependencyGraph({
         spec,
         schemas,
         search,
+        kindFilter,
         focusNodeId,
         maxNodes: 60,
       }),
-    [endpoints, spec, schemas, search, focusNodeId]
+    [endpoints, spec, schemas, search, kindFilter, focusNodeId]
   );
+
+  const impactedOps = useMemo(() => {
+    if (!selectedNode || !["schema", "unknown_schema"].includes(selectedNode.data?.kind)) return [];
+    return getSchemaDependentOperations(selectedNode.id, graph.allEdges, graph.allNodes);
+  }, [selectedNode, graph.allEdges, graph.allNodes]);
+
+  const impactedIds = useMemo(() => new Set(impactedOps.map((op) => op.id)), [impactedOps]);
 
   const styledNodes = useMemo(
     () =>
@@ -48,14 +57,17 @@ export default function ApiDependencyGraph({
         ...node,
         style: {
           ...(NODE_STYLE_BY_KIND[node.data.kind] || NODE_STYLE_BY_KIND.schema),
-          borderRadius: "8px",
+          borderRadius: "6px",
           padding: "8px 10px",
           fontSize: "12px",
           minWidth: "160px",
-          boxShadow: selectedNode?.id === node.id ? "0 0 0 2px var(--sc-accent)" : undefined,
+          boxShadow:
+            selectedNode?.id === node.id || impactedIds.has(node.id)
+              ? "0 0 0 2px var(--sc-accent)"
+              : undefined,
         },
       })),
-    [graph.nodes, selectedNode]
+    [graph.nodes, selectedNode, impactedIds]
   );
 
   const styledEdges = useMemo(
@@ -116,6 +128,20 @@ export default function ApiDependencyGraph({
             )}
           </div>
 
+          <select
+            className="form-select form-select-sm"
+            style={{ width: "auto" }}
+            aria-label="Filter graph node kind"
+            value={kindFilter}
+            onChange={(e) => setKindFilter(e.target.value)}
+          >
+            <option value="ALL">All Kinds</option>
+            <option value="endpoint">Endpoints</option>
+            <option value="schema">Schemas</option>
+            <option value="module">Modules</option>
+            <option value="security">Security</option>
+          </select>
+
           {focusNodeId && (
             <button
               type="button"
@@ -172,7 +198,7 @@ export default function ApiDependencyGraph({
           {viewMode === "graph" ? (
             <div
               className="sc-card overflow-hidden"
-              style={{ height: "460px", background: "var(--sc-bg)" }}
+              style={{ height: "460px", background: "var(--sc-canvas)" }}
               aria-label="API dependency graph canvas"
             >
               <ReactFlow
@@ -228,6 +254,31 @@ export default function ApiDependencyGraph({
               {selectedNode.data.meta?.source_file && (
                 <div className="text-muted">
                   Source: <code>{selectedNode.data.meta.source_file}{selectedNode.data.meta.line_number ? `:${selectedNode.data.meta.line_number}` : ""}</code>
+                </div>
+              )}
+
+              {impactedOps.length > 0 && (
+                <div>
+                  <div className="fw-semibold text-muted mb-1">
+                    Dependent API Operations ({impactedOps.length})
+                  </div>
+                  <div className="d-flex flex-column gap-1">
+                    {impactedOps.map((op) => (
+                      <button
+                        key={op.id}
+                        type="button"
+                        className="btn btn-sm btn-outline-secondary text-start py-1 px-2"
+                        onClick={() =>
+                          onInspectEndpoint?.({
+                            method: op.meta?.method,
+                            path: op.meta?.path,
+                          })
+                        }
+                      >
+                        <code>{op.label}</code>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 

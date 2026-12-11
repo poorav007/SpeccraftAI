@@ -26,11 +26,36 @@ function refToSchemaName(refStr) {
   return refStr;
 }
 
+export function getSchemaDependentOperations(schemaNodeId, allEdges = [], allNodes = []) {
+  if (!schemaNodeId) return [];
+  const nodeById = new Map(allNodes.map((n) => [n.id, n]));
+  const incoming = new Map();
+  for (const e of allEdges) {
+    if (!incoming.has(e.target)) incoming.set(e.target, []);
+    incoming.get(e.target).push(e.source);
+  }
+  const visited = new Set([schemaNodeId]);
+  const queue = [schemaNodeId];
+  const ops = [];
+  while (queue.length > 0) {
+    const curr = queue.shift();
+    for (const src of incoming.get(curr) || []) {
+      if (visited.has(src)) continue;
+      visited.add(src);
+      const node = nodeById.get(src);
+      if (node?.kind === "endpoint") ops.push(node);
+      queue.push(src);
+    }
+  }
+  return ops;
+}
+
 export function buildApiDependencyGraph({
   endpoints = [],
   spec = null,
   schemas = {},
   search = "",
+  kindFilter = "ALL",
   focusNodeId = null,
   maxNodes = 60,
 } = {}) {
@@ -176,8 +201,15 @@ export function buildApiDependencyGraph({
     }
   }
 
-  // 3. Apply search & focus neighborhood filtering
+  // 3. Apply kind, search & focus neighborhood filtering
   let visibleIds = new Set(allNodesMap.keys());
+  if (kindFilter && kindFilter !== "ALL") {
+    visibleIds = new Set(
+      Array.from(allNodesMap.values())
+        .filter((n) => n.kind === kindFilter || (kindFilter === "schema" && n.kind === "unknown_schema"))
+        .map((n) => n.id)
+    );
+  }
   const q = String(search || "").trim().toLowerCase();
   if (q) {
     const matched = new Set(
@@ -244,6 +276,8 @@ export function buildApiDependencyGraph({
   return {
     nodes: flowNodes,
     edges: flowEdges,
+    allNodes: Array.from(allNodesMap.values()),
+    allEdges: edges,
     totalNodes: allNodesMap.size,
     hiddenNodeCount,
   };

@@ -744,8 +744,59 @@ export default function AiCopilotDrawer({
         })}
       </div>
 
-      {/* Bottom Prompt Box + Contextual Quick Chips + Pure-CSS Border Beam */}
+      {/* Bottom Prompt Box + Ask/Edit/Audit Actions */}
       <div className="p-3 border-top" style={{ background: "var(--sc-elevated)" }}>
+        <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+          <div className="sc-segmented" role="group" aria-label="AI Assistant mode">
+            <button
+              type="button"
+              className="sc-segmented-btn"
+              style={{ minHeight: "24px", padding: "2px 8px", fontSize: "11px" }}
+              disabled={isThinking}
+              onClick={() =>
+                handleAsk(
+                  activeEndpoint
+                    ? `Explain ${(activeEndpoint.method || "").toUpperCase()} ${activeEndpoint.path} and its contract.`
+                    : "Explain the overall API structure and key routes."
+                )
+              }
+            >
+              Ask
+            </button>
+            <button
+              type="button"
+              className="sc-segmented-btn"
+              style={{ minHeight: "24px", padding: "2px 8px", fontSize: "11px" }}
+              disabled={isThinking}
+              onClick={() =>
+                handleAsk(
+                  activeEndpoint
+                    ? `Propose a reviewable documentation patch for ${(activeEndpoint.method || "").toUpperCase()} ${activeEndpoint.path}.`
+                    : "Propose documentation improvements for undocumented endpoints."
+                )
+              }
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              className="sc-segmented-btn"
+              style={{ minHeight: "24px", padding: "2px 8px", fontSize: "11px" }}
+              disabled={isThinking}
+              onClick={() =>
+                handleAsk(
+                  "Audit this API specification for missing documentation, schema gaps, and breaking-change risks."
+                )
+              }
+            >
+              Audit
+            </button>
+          </div>
+          <span className="text-muted" style={{ fontSize: "10.5px" }}>
+            {activeEndpoint ? "Endpoint scope" : "Project scope"}
+          </span>
+        </div>
+
         <div className="d-flex flex-wrap gap-1 mb-2">
           {quickChips.map((chip) => (
             <button

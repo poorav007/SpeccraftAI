@@ -157,9 +157,18 @@ export function validateRuntimeResponse({
     };
   }
 
+  if (!bodyText || !String(bodyText).trim()) {
+    return {
+      verdict: "mismatched",
+      summary: `Response body for HTTP ${statusKey} is empty, expected JSON matching schema.`,
+      mismatches: ["$: empty response body, expected JSON payload."],
+      inconclusiveNotes: [],
+    };
+  }
+
   let parsedBody;
   try {
-    parsedBody = bodyText ? JSON.parse(bodyText) : null;
+    parsedBody = JSON.parse(bodyText);
   } catch {
     return {
       verdict: "mismatched",
@@ -195,4 +204,36 @@ export function validateRuntimeResponse({
     mismatches: [],
     inconclusiveNotes: [],
   };
+}
+
+export function validateRuntimeRequest({ endpoint, spec = null, requestBodyText = "" } = {}) {
+  const methodLower = String(endpoint?.method || "get").toLowerCase();
+  if (!["post", "put", "patch"].includes(methodLower)) {
+    return { ok: true, mismatches: [], inconclusiveNotes: [] };
+  }
+  const specOp = spec?.paths?.[String(endpoint?.path || "/")]?.[methodLower] || null;
+  const reqSchema =
+    specOp?.requestBody?.content?.["application/json"]?.schema ||
+    endpoint?.request_body?.schema_dict ||
+    (endpoint?.request_body?.schema_ref ? { $ref: endpoint.request_body.schema_ref } : null);
+  if (!reqSchema) return { ok: true, mismatches: [], inconclusiveNotes: [] };
+
+  let parsed;
+  try {
+    parsed = requestBodyText ? JSON.parse(requestBodyText) : null;
+  } catch {
+    return { ok: false, mismatches: ["$: request body is not valid JSON."], inconclusiveNotes: [] };
+  }
+  const mismatches = [];
+  const inconclusiveNotes = [];
+  validateValueAgainstSchema(parsed, reqSchema, spec, "$", mismatches, inconclusiveNotes);
+  return { ok: mismatches.length === 0, mismatches, inconclusiveNotes };
+}
+
+export function redactEvidencePreview(text = "", maxLen = 1000) {
+  const cleaned = String(text || "")
+    .replace(/(bearer\s+)[A-Za-z0-9._-]+/gi, "$1[REDACTED]")
+    .replace(/(["']?(?:api[_-]?key|token|secret|password|authorization)["']?\s*[:=]\s*["']?)[^"',}\s]+/gi, "$1[REDACTED]")
+    .replace(/(?:sk-|github_pat_|gh[pousr]_|AIza)[A-Za-z0-9_-]+/g, "[REDACTED]");
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}\n... [truncated]` : cleaned;
 }
