@@ -30,7 +30,32 @@ export default function ProjectOverview({ state, onNavigate }) {
       </button></div>)}</div>
     <h2 className="h5 mt-4">API Testing</h2>
     <button className="btn btn-outline-secondary" onClick={() => onNavigate("testing")}>Open interactive reference</button>
-    <h2 className="h5 mt-4">Mobile review</h2><p>Cross-device review sessions are planned for Phase 6M.</p>
+    <h2 className="h5 mt-4">Mobile review</h2>
+    {Array.isArray(state.reviews) && state.reviews.length > 0 ? (
+      <div className="sc-card p-3 small">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <strong>Latest session:</strong> <code>{state.reviews[0].id?.slice(0, 8)}</code>
+            {" · "}
+            Approved: {state.reviews[0].summary?.approved || 0}
+            {" · "}
+            Changes requested: {state.reviews[0].summary?.changes_requested || 0}
+            {" · "}
+            Deferred: {state.reviews[0].summary?.deferred || 0}
+            {" · "}
+            Pending: {state.reviews[0].summary?.pending ?? state.reviews[0].summary?.total ?? 0}
+            {state.reviews[0].stale && (
+              <span className="badge bg-warning-subtle text-warning-emphasis border ms-2">Stale</span>
+            )}
+          </div>
+          <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => onNavigate("diff")}>
+            Open in Change Review
+          </button>
+        </div>
+      </div>
+    ) : (
+      <p className="text-muted small">No mobile review session created yet. Run a comparison in Change Review to export one.</p>
+    )}
     <h2 className="h5 mt-4">Project activity</h2>
     {activity.length ? <ol>{activity.slice().reverse().map((item, index) => <li key={index}>{item.event} · {new Date(item.at).toLocaleString()}</li>)}</ol> : <p>No activity recorded yet.</p>}
   </section>;

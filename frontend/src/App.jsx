@@ -1005,13 +1005,58 @@ export default function App() {
             <SpecificationDiffPage
               endpoints={state.endpoints}
               schemas={parseMetadata.schemas}
+              project={state.project}
               currentSpec={state.specs?.["parsed-preview"] || null}
               specRevision={currentSpecRevision}
               versions={state.versions || []}
+              reviews={state.reviews || []}
               savedDiff={state.diff}
               onDiffChange={(diff) => {
                 const current = currentState.current;
                 if (state.project === current.project) commit({ ...current, diff });
+              }}
+              onCreateMobileReviewSession={(pkg) => {
+                const current = currentState.current;
+                if (state.project !== current.project) return;
+                const sessionRecord = {
+                  id: pkg.session_id,
+                  package: pkg,
+                  importedDecisions: [],
+                  decisionsByChangeId: {},
+                  summary: {
+                    total: pkg.changes.length,
+                    approved: 0,
+                    changes_requested: 0,
+                    deferred: 0,
+                    pending: pkg.changes.length,
+                  },
+                  stale: false,
+                  createdAt: pkg.created_at,
+                  updatedAt: pkg.created_at,
+                };
+                const existing = Array.isArray(current.reviews) ? current.reviews : [];
+                commit(
+                  { ...current, reviews: [sessionRecord, ...existing].slice(0, 10) },
+                  "Mobile review session created"
+                );
+              }}
+              onImportMobileDecisions={(sessionId, reconciled) => {
+                const current = currentState.current;
+                if (state.project !== current.project) return;
+                const existing = Array.isArray(current.reviews) ? current.reviews : [];
+                const nextReviews = existing.map((rev) =>
+                  rev.id === sessionId
+                    ? {
+                        ...rev,
+                        importedDecisions: reconciled.importedDecisions,
+                        decisionsByChangeId: reconciled.decisionsByChangeId,
+                        summary: reconciled.summary,
+                        stale: reconciled.isStale,
+                        updatedAt: new Date().toISOString(),
+                      }
+                    : rev
+                );
+                commit({ ...current, reviews: nextReviews }, "Mobile review imported");
               }}
               onAskAiAboutChange={(change) => {
                 setAiExternalPrompt({

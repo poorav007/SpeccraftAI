@@ -4,12 +4,14 @@ import {
   ArrowLeft,
   CheckCircle2,
   Copy,
+  Download,
   GitCompareArrows,
   GitPullRequest,
   Info,
   Play,
   Search,
   SlidersHorizontal,
+  Smartphone,
   X,
 } from "lucide-react";
 import SpecDiffViewer from "../components/diff/SpecDiffViewer.jsx";
@@ -20,6 +22,12 @@ import {
   computeDiffStats,
   filterChanges,
 } from "../utils/diffHelpers.js";
+import { copyTextToClipboard, downloadTextFile } from "../utils/fileHelpers.js";
+import {
+  buildMobileReviewPackage,
+  computeComparisonFingerprint,
+  reconcileDesktopDecisions,
+} from "../utils/mobileReviewContract.js";
 
 function hashText(text = "") {
   let hash = 5381;
@@ -36,13 +44,17 @@ function hashText(text = "") {
  */
 export default function SpecificationDiffPage({
   currentSpec = null,
+  project = null,
   endpoints = [],
   schemas = {},
   specRevision = 1,
   versions = [],
+  reviews = [],
   onNavigate,
   savedDiff = null,
   onDiffChange,
+  onCreateMobileReviewSession,
+  onImportMobileDecisions,
   onAskAiAboutChange,
 }) {
   const [baselineText, setBaselineText] = useState(() =>
@@ -67,6 +79,87 @@ export default function SpecificationDiffPage({
   const [filterType, setFilterType] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [isClientFallback, setIsClientFallback] = useState(false);
+  const [showMobileReview, setShowMobileReview] = useState(false);
+  const [decisionImportText, setDecisionImportText] = useState("");
+  const [pendingReconcile, setPendingReconcile] = useState(null);
+  const [mobileReviewMsg, setMobileReviewMsg] = useState(null);
+
+  const activeMobileSession = reviews[0] || null;
+  const activePackageJson = useMemo(
+    () => (activeMobileSession?.package ? JSON.stringify(activeMobileSession.package, null, 2) : ""),
+    [activeMobileSession]
+  );
+
+  const currentComparisonFingerprint = useMemo(() => {
+    if (!diffReport || !diffReport.changes?.length) return null;
+    return computeComparisonFingerprint({
+      baselineId: diffReport.baselineId || hashText(baselineText),
+      targetId: diffReport.targetId || hashText(targetText),
+      changes: diffReport.changes,
+    });
+  }, [diffReport, baselineText, targetText]);
+
+  function handleCreateMobileSession() {
+    if (!diffReport || !diffReport.changes?.length) return;
+    try {
+      const pkg = buildMobileReviewPackage({
+        diffReport,
+        project,
+        baselineId: diffReport.baselineId || hashText(baselineText),
+        targetId: diffReport.targetId || hashText(targetText),
+        githubTarget: prReviewResult?.github_target || null,
+      });
+      onCreateMobileReviewSession?.(pkg);
+      setShowMobileReview(true);
+      setPendingReconcile(null);
+      setMobileReviewMsg({
+        type: "success",
+        text: `Created local mobile review session ${pkg.session_id.slice(0, 8)} with ${pkg.changes.length} change(s).`,
+      });
+    } catch (err) {
+      setMobileReviewMsg({ type: "danger", text: err.message });
+    }
+  }
+
+  function handlePreviewDecisionImport(rawText = decisionImportText) {
+    if (!activeMobileSession) {
+      setMobileReviewMsg({ type: "danger", text: "Create or select a mobile review session first." });
+      return;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      setMobileReviewMsg({ type: "danger", text: "Invalid JSON in mobile decision payload." });
+      return;
+    }
+    const res = reconcileDesktopDecisions({
+      session: activeMobileSession,
+      bundleRaw: parsed,
+      currentComparisonFingerprint,
+    });
+    if (!res.ok) {
+      setPendingReconcile(null);
+      setMobileReviewMsg({ type: "danger", text: res.error });
+      return;
+    }
+    setPendingReconcile(res);
+    setMobileReviewMsg({
+      type: res.isStale || res.conflicts.length > 0 ? "warning" : "info",
+      text: `Validated ${res.newCount} new decision(s). Review summary below and click Confirm & Save Decisions.`,
+    });
+  }
+
+  function handleConfirmDecisionImport() {
+    if (!activeMobileSession || !pendingReconcile?.ok) return;
+    onImportMobileDecisions?.(activeMobileSession.id, pendingReconcile);
+    setPendingReconcile(null);
+    setDecisionImportText("");
+    setMobileReviewMsg({
+      type: "success",
+      text: "Saved imported mobile decisions to project state (advisory local record).",
+    });
+  }
 
   const [prUrl, setPrUrl] = useState("");
   const [prBaseRef, setPrBaseRef] = useState("");
@@ -509,17 +602,175 @@ export default function SpecificationDiffPage({
         </div>
       </details>
 
-      {/* 6B.5 Mobile Review Entry Point (nonfunctional roadmap note until 6M) */}
+      {/* 6M.2 Cross-Device Review on Mobile Entry Point & Decision Reconciliation */}
       {diffReport && !error && (
-        <div className="alert alert-secondary py-2 px-3 small mb-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
-          <div>
-            <strong>Review on mobile</strong>{" "}
-            <span className="text-muted">
-              — Planned for Phase 6M (cross-device API Swipe session transfer). Desktop review remains active.
-            </span>
+        <section className="sc-card p-3 mb-4 small" aria-label="Review on mobile">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div>
+              <div className="fw-bold d-flex align-items-center gap-2">
+                <Smartphone size={15} className="text-primary" aria-hidden="true" />
+                <span>Review on mobile (API Swipe)</span>
+              </div>
+              <div className="text-muted">
+                {allChanges.length === 0
+                  ? "Zero changes in this comparison — nothing to send to API Swipe."
+                  : `Package ${allChanges.length} atomic change(s) (${stats.breaking} breaking) for offline/cross-device review, then import decisions back.`}
+              </div>
+            </div>
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              {allChanges.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={handleCreateMobileSession}
+                >
+                  Review on mobile
+                </button>
+              )}
+              {activeMobileSession && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary"
+                  onClick={() => setShowMobileReview((v) => !v)}
+                >
+                  {showMobileReview ? "Hide Mobile Session" : `Open Session (${activeMobileSession.id.slice(0, 8)})`}
+                </button>
+              )}
+            </div>
           </div>
-          <span className="badge bg-secondary-subtle text-secondary border">Roadmap (6M)</span>
-        </div>
+
+          {mobileReviewMsg && (
+            <div className={`alert alert-${mobileReviewMsg.type} py-2 px-3 mt-2 mb-0`} role="status">
+              {mobileReviewMsg.text}
+            </div>
+          )}
+
+          {showMobileReview && activeMobileSession && (
+            <div className="mt-3 pt-3 border-top d-flex flex-column gap-3">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                  <strong>Session:</strong> <code>{activeMobileSession.id}</code>
+                  {" · "}
+                  <span>
+                    Baseline <code>{activeMobileSession.package.baseline.revision}</code> → Target{" "}
+                    <code>{activeMobileSession.package.target.revision}</code>
+                  </span>
+                  {activeMobileSession.stale && (
+                    <span className="badge bg-warning-subtle text-warning-emphasis border ms-2">Stale</span>
+                  )}
+                </div>
+                <div className="d-flex gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    onClick={() => copyTextToClipboard(activePackageJson)}
+                  >
+                    <Copy size={12} aria-hidden="true" />
+                    <span className="ms-1">Copy Package JSON</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    onClick={() =>
+                      downloadTextFile(
+                        activePackageJson,
+                        `speccraft-review-${activeMobileSession.id.slice(0, 8)}.json`,
+                        "application/json"
+                      )
+                    }
+                  >
+                    <Download size={12} aria-hidden="true" />
+                    <span className="ms-1">Download Package JSON</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="text-muted">
+                Transfer this package JSON directly to your trusted phone (AirDrop, USB, or local copy/paste). Do not upload review packages to public file-sharing services.
+              </div>
+
+              <div className="d-flex flex-wrap gap-2">
+                <span className="badge bg-success-subtle text-success border">
+                  Approved: {activeMobileSession.summary?.approved || 0}
+                </span>
+                <span className="badge bg-danger-subtle text-danger border">
+                  Changes Requested: {activeMobileSession.summary?.changes_requested || 0}
+                </span>
+                <span className="badge bg-warning-subtle text-warning-emphasis border">
+                  Deferred: {activeMobileSession.summary?.deferred || 0}
+                </span>
+                <span className="badge bg-secondary-subtle text-secondary border">
+                  Pending: {activeMobileSession.summary?.pending ?? activeMobileSession.package.changes.length}
+                </span>
+              </div>
+
+              <div className="p-2 rounded border" style={{ background: "var(--sc-elevated)" }}>
+                <label htmlFor="import-mobile-decisions" className="form-label fw-semibold mb-1">
+                  Import Decisions JSON from Phone
+                </label>
+                <textarea
+                  id="import-mobile-decisions"
+                  className="form-control form-control-sm font-monospace mb-2"
+                  rows={4}
+                  placeholder='Paste exported "speccraft.review_decisions" JSON from API Swipe...'
+                  value={decisionImportText}
+                  onChange={(e) => setDecisionImportText(e.target.value)}
+                />
+                <div className="d-flex flex-wrap align-items-center gap-2">
+                  <input
+                    type="file"
+                    accept=".json"
+                    aria-label="Upload mobile decisions JSON file"
+                    className="form-control form-control-sm"
+                    style={{ maxWidth: "260px" }}
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const txt = await file.text();
+                      setDecisionImportText(txt);
+                      handlePreviewDecisionImport(txt);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-primary"
+                    disabled={!decisionImportText.trim()}
+                    onClick={() => handlePreviewDecisionImport()}
+                  >
+                    Validate &amp; Preview Decisions
+                  </button>
+                </div>
+
+                {pendingReconcile && (
+                  <div className="mt-2 p-2 rounded border bg-body">
+                    <div className="fw-semibold mb-1">
+                      Proposed Import: Approved {pendingReconcile.summary.approved}, Changes Requested{" "}
+                      {pendingReconcile.summary.changes_requested}, Deferred {pendingReconcile.summary.deferred}, Pending{" "}
+                      {pendingReconcile.summary.pending}
+                    </div>
+                    {pendingReconcile.isStale && (
+                      <div className="text-warning-emphasis mb-1">
+                        Warning: Current comparison changed since this session was created (decisions will be marked historical/stale).
+                      </div>
+                    )}
+                    {pendingReconcile.conflicts.length > 0 && (
+                      <div className="text-danger mb-1">
+                        Conflicts detected on {pendingReconcile.conflicts.length} change(s); confirming updates to latest imported decisions.
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={handleConfirmDecisionImport}
+                    >
+                      Confirm &amp; Save Decisions
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       {/* Summary KPI Cards */}

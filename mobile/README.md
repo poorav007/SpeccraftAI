@@ -1,20 +1,20 @@
-# SpecCraft AI — Expo Go Mobile Swipe Reviewer
+# SpecCraft AI — API Swipe Mobile Reviewer (Phase 6M)
 
-Lightweight Expo Go companion app for reviewing OpenAPI breaking-change cards (`cards` from `/api/ai/summarize-diff`) with swipe-to-**Approve** / swipe-to-**Block** and persistent `AsyncStorage` review state.
+Expo React Native companion for cross-device API change review using the shared `speccraft.review_package` / `speccraft.review_decisions` v1 contract.
+
+## Desktop ↔ Mobile Manual Review Workflow
+
+1. On desktop **Change Review**, run a comparison and click **Review on mobile** to create a local review session and copy/download the Review Package JSON.
+2. In **API Swipe** (`Inbox` → **Import Review Package**), paste the Review Package JSON (or tap **Try Demo** for an isolated sample deck).
+3. Review each atomic change (`Request changes` with required reason, `Defer`, or `Approve` with explicit risk acknowledgement + rationale for breaking/potentially breaking/unknown changes).
+4. Open **Summary** → **Export Decisions JSON**, copy the bundle back to desktop **Change Review** → **Import Decisions JSON**, preview conflicts/staleness, and click **Confirm & Save Decisions**.
 
 ## Quickstart on a Real Phone
 
-1. **Start the SpecCraft backend on all interfaces** (so your phone on the same Wi-Fi can reach your laptop):
-   ```powershell
-   cd ..\backend
-   python -m uvicorn speccraft.api.server:app --host 0.0.0.0 --port 8000
-   ```
-2. **Find your laptop LAN IP** (`ipconfig` on Windows -> e.g., `192.168.1.42`).
-3. **Install & launch Expo Go**:
-   ```powershell
-   cd ..\mobile
-   npm install
-   npx expo start
-   ```
-4. Scan the QR code with **Expo Go** on iOS or Android, tap **LAN IP** in the app header to enter your laptop's IP, or tap **Offline Sample** to demo immediately using `src/sampleCards.json`.
+```powershell
+cd ..\mobile
+npm install
+npx expo start
+```
 
+- Optional **Settings** allow switching Dark/Light Scalar neutral theme and setting a Backend/LAN URL for bounded **Ask AI Assistant** explanations inside change details.
