@@ -805,9 +805,9 @@ export default function ProjectUploader({
                   <button
                     type="button"
                     className="btn btn-sm btn-primary"
-                    onClick={() => onNavigate("analysis")}
+                    onClick={() => onNavigate("overview")}
                   >
-                    <span>Open API Explorer</span>
+                    <span>Open Project Overview</span>
                     <ArrowRight size={14} aria-hidden="true" />
                   </button>
                 )}

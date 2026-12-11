@@ -1,5 +1,3 @@
 # Current task
 
-Phase 6A is at owner review. Final local verification is recorded in [PROGRESS.md](PROGRESS.md). AI patch application and history restore validate the candidate document and discard late validation results after a workspace change.
-
-Next pending implementation task, after approval, is [Phase 6B project-centered API workflows](roadmap/6B.md). Use its acceptance criteria and [PROJECT_MAP.md](PROJECT_MAP.md) when resuming.
+Phase 6B.1 Project Overview and return flow is at owner review. The next implementation task after approval is [6B.2 flexible import and source management](roadmap/6B.md). Extend ProjectUploader and existing OpenAPI validation for document upload, paste and safe public URLs. Preserve spec-only provenance.

@@ -1,6 +1,6 @@
 # Project map
 
-Paths are relative to the repository root. Phase 6A symbols below include local uncommitted changes.
+Paths are relative to the repository root. ProjectOverview.jsx in frontend/src/pages/ renders the active workspace summary and recorded activity. App.jsx resolves Overview and Testing routes.
 
 | Follow this flow | Start here | Continue here |
 | --- | --- | --- |

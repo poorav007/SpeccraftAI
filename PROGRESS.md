@@ -1,6 +1,6 @@
 # Progress
 
-**Checkpoint, 11 December 2026.** Phase 6A implementation is local on main after the project-memory commit d2b5065.
+**Checkpoint, 11 December 2026.** Phase 6A landed in e38e3a6 on main.
 
 | Phase | Evidence and status |
 | --- | --- |
@@ -9,7 +9,7 @@
 | 3–4 | AI, history, drift, graph, verification and PR comparison landed in `5351932`. Existing feature coverage does not establish full roadmap acceptance. |
 | 5 | `5d47881` explicitly records **partial** completion. Device-local workspaces exist. Authenticated shared projects and publishing remain open. |
 | 6A | **Local implementation and automated verification finished.** Local changes cover preview-only GitHub comments, public reads, overlay isolation, persistence/recovery, revision-aware edits and exports, structural diff evidence, and import verification. No phase signoff or deployment. |
-| 6B onward | Pending. |
+| 6B | Project Overview, project activity, return routing and initial Testing destination implemented locally. Frontend suite 82 passed; production build passed with size warning. Browser smoke passed for first visit, saved-project return, filtered Explorer, back navigation and Testing deep link. Review activity awaits real review import/submit events in 6M. 6B.2 onward pending. |
 
 ## Verification on record
 

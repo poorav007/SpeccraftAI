@@ -87,6 +87,7 @@ export default function Navbar({
   const backendStatus = externalBackendStatus ?? internalStatus;
 
   const navItems = [
+    { id: "overview", label: "Project Overview", shortLabel: "Overview", Icon: FolderGit2 },
     {
       id: "import",
       hash: "#import",

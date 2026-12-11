@@ -32,7 +32,12 @@ const WAKE_BUDGET_SECONDS = 50;
 const THEME_STORAGE_KEY = "sc-theme";
 const NAV_COLLAPSED_STORAGE_KEY = "sc-nav-collapsed";
 
+import ProjectOverview from "./pages/ProjectOverview.jsx";
+import SwaggerPreview from "./components/viewer/SwaggerPreview.jsx";
+
 const SCREEN_TO_HASH = {
+  overview: "#overview",
+  testing: "#testing",
   import: "#import",
   analysis: "#explorer",
   editor: "#specification",
@@ -41,6 +46,8 @@ const SCREEN_TO_HASH = {
 };
 
 const SCREEN_TITLES = {
+  overview: "Project Overview ? SpecCraft AI",
+  testing: "API Testing ? SpecCraft AI",
   import: "Import — SpecCraft AI",
   analysis: "API Explorer — SpecCraft AI",
   editor: "Specification — SpecCraft AI",
@@ -48,11 +55,12 @@ const SCREEN_TITLES = {
   export: "Export & Share — SpecCraft AI",
 };
 
-function resolveScreenFromHash(hash = "") {
+function resolveScreenFromHash(hash = "", state) {
   const clean = String(hash || "").replace(/^#\/?/, "").toLowerCase();
-  if (clean === "import" || clean === "") return "import";
+  if (!clean) return state?.project?.importId || state?.draft || state?.specs?.["parsed-preview"] || state?.endpoints?.length ? "overview" : "import";
+  if (clean === "overview" || clean === "testing") return clean;
   if (clean === "explorer" || clean === "analysis" || clean === "routes") return "analysis";
-  if (clean === "specification" || clean === "editor" || clean === "testing") return "editor";
+  if (clean === "specification" || clean === "editor") return "editor";
   if (clean === "review" || clean === "diff") return "diff";
   if (clean === "export" || clean === "share") return "export";
   return "import";
@@ -107,7 +115,7 @@ export default function App() {
   const [state, setState] = useState(loadActiveWorkspace);
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
   const [activeScreen, setActiveScreenState] = useState(() =>
-    typeof window !== "undefined" ? resolveScreenFromHash(window.location.hash) : "import"
+    typeof window !== "undefined" ? resolveScreenFromHash(window.location.hash, state) : "import"
   );
   const [aiCopilotOpen, setAiCopilotOpen] = useState(readInitialAiSidebarOpen);
   const [aiSidebarWidth, setAiSidebarWidth] = useState(360);
@@ -129,7 +137,8 @@ export default function App() {
   const [storageError, setStorageError] = useState(getStorageWarning);
   const [workspaces, setWorkspaces] = useState(() => listWorkspaces());
 
-  function commit(next) {
+  function commit(next, event) {
+    if (event) next = { ...next, project: { ...next.project, activity: [...(next.project.activity || []), { event, at: new Date().toISOString() }].slice(-40) } };
     currentState.current = next;
     setState(next);
     const result = syncActiveWorkspaceState(next, workspaces.find(item => item.isActive)?.id);
@@ -170,7 +179,7 @@ export default function App() {
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
     const handleHashChange = () => {
-      const resolved = resolveScreenFromHash(window.location.hash);
+      const resolved = resolveScreenFromHash(window.location.hash, currentState.current);
       setActiveScreenState(resolved);
     };
     window.addEventListener("hashchange", handleHashChange);
@@ -183,12 +192,20 @@ export default function App() {
 
   // Reset API Explorer selection/filters when project changes
   const activeProjectId = state.project?.projectId;
+  const workspaceId = workspaces.find(item => item.isActive)?.id;
+  const selectionKey = JSON.stringify(["sc-explorer-selection", workspaceId, activeProjectId]);
   useEffect(() => {
-    setExplorerState(createDefaultExplorerState(currentState.current.endpoints || []));
+    const endpoints = currentState.current.endpoints || [];
+    const initial = createDefaultExplorerState(endpoints);
+    try {
+      const saved = localStorage.getItem(selectionKey);
+      if (endpoints.some(ep => getEndpointKey(ep) === saved)) initial.selectedKey = saved;
+    } catch { /* Navigation remains available without browser storage. */ }
+    setExplorerState(initial);
     setLastPatchUndo(null);
     setAiEndpointCleared(false);
     setAiExternalPrompt(null);
-  }, [activeProjectId]);
+  }, [selectionKey]);
 
   // Keep selectedKey valid if endpoints update within the same project
   useEffect(() => {
@@ -327,7 +344,7 @@ export default function App() {
         return { ok: false, error: "Import replacement cancelled; current project retained." };
       }
     }
-    return commit(applyImport(previous, incoming, crypto.randomUUID()));
+    return commit(applyImport(previous, incoming, crypto.randomUUID()), "Source imported");
   }
 
   async function saveEndpointDocs(endpoints) {
@@ -507,7 +524,7 @@ export default function App() {
         ...baseApplied.project,
         specRevision: nextRev,
       },
-    });
+    }, "AI patch applied");
     setLastPatchUndo({ ...undoSnapshot, appliedRevision: nextRev });
     toast.success(`Applied ${result.appliedCount} approved AI documentation edit(s).`);
     return result;
@@ -566,7 +583,7 @@ export default function App() {
     });
     if (!snapshot) return;
     const { versions, trimmedCount } = appendVersionSnapshot(existingVersions, snapshot);
-    const result = commit({ ...prev, versions });
+    const result = commit({ ...prev, versions }, "Version saved");
     if (result.ok) {
       toast.success(
         trimmedCount > 0
@@ -790,6 +807,15 @@ export default function App() {
         )}
 
         <div key={[activeScreen, workspaceEpoch, state.project.projectId].join(":")} className="sc-page-container sc-screen-enter">
+          {activeScreen === "overview" && <ProjectOverview state={state} onNavigate={(screen, documentedOnly = false) => {
+            if (screen === "analysis") setExplorerState(prev => ({ ...createDefaultExplorerState(state.endpoints), selectedKey: prev.selectedKey, documentedOnly }));
+            setActiveScreen(screen);
+          }} />}
+          {activeScreen === "testing" && <section>
+            <h1>API Testing</h1>
+            <p>Revision {currentSpecRevision}. Requests use the server selected in the interactive reference.</p>
+            <SwaggerPreview spec={state.specs?.["parsed-preview"]} theme={theme} allowDownload={false} />
+          </section>}
           {activeScreen === "import" && (
             <CodebaseImportPage
               key={`${state.project.projectId}:${workspaceEpoch}`}
@@ -824,6 +850,7 @@ export default function App() {
               onExplorerStateChange={(next) => {
                 setAiEndpointCleared(false);
                 setExplorerState(next);
+                try { localStorage.setItem(selectionKey, next.selectedKey || ""); } catch { /* Optional navigation preference. */ }
               }}
               onDismissOrphanedKey={handleDismissOrphanedKey}
               onUpdateEndpoint={handleUpdateEndpoint}
@@ -889,7 +916,7 @@ export default function App() {
                   next.project.specSourceRevision = state.project.sourceRevision;
                   next.parseMetadata = { ...next.parseMetadata, generatedSpec: synchronized };
                 }
-                commit(next);
+                commit(next, synchronized ? "Source synchronized" : null);
               }}
               onNavigate={setActiveScreen}
             />

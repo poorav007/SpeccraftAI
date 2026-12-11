@@ -135,13 +135,13 @@ export default function AstAnalysisPage({
 
   const filteredEndpoints = useMemo(
     () =>
-      filterEndpoints(endpoints, {
+      filterEndpoints(explorerState.documentedOnly ? endpoints.filter(ep => ep.description?.trim()) : endpoints, {
         search: explorerState.search,
         method: explorerState.method,
         tag: explorerState.tag,
         hasWarningsOnly: explorerState.hasWarningsOnly,
       }),
-    [endpoints, explorerState.search, explorerState.method, explorerState.tag, explorerState.hasWarningsOnly]
+    [endpoints, explorerState.documentedOnly, explorerState.search, explorerState.method, explorerState.tag, explorerState.hasWarningsOnly]
   );
 
   const groupedEndpoints = useMemo(
@@ -750,6 +750,9 @@ export default function AstAnalysisPage({
                 ))}
               </div>
 
+              <label className="form-check-label small">
+                <input type="checkbox" checked={Boolean(explorerState.documentedOnly)} onChange={e => setExplorerState({ ...explorerState, documentedOnly: e.target.checked })} /> Has description
+              </label>
               {totalEndpointWarnings > 0 && (
                 <div className="form-check form-switch mb-0 small d-flex align-items-center gap-2">
                   <input
