@@ -21,7 +21,7 @@ import CodeMirrorEditor from "../components/viewer/CodeMirrorEditor.jsx";
 import SwaggerPreview from "../components/viewer/SwaggerPreview.jsx";
 import ValidationPanel from "../components/viewer/ValidationPanel.jsx";
 import { generateOpenApiSpec, parseSpecification, exportSpecYaml } from "../services/apiClient.js";
-import { synchronizeSpecification } from "../utils/specSynchronization.js";
+import { buildSyncReviewPlan } from "../utils/specSynchronization.js";
 
 const SPLIT_STORAGE_KEY = "sc-editor-split";
 
@@ -67,6 +67,7 @@ export default function SpecificationEditorPage({
   const [splitPercent, setSplitPercent] = useState(readInitialSplit);
   const [showHistory, setShowHistory] = useState(false);
   const [versionLabel, setVersionLabel] = useState("");
+  const [pendingSyncPlan, setPendingSyncPlan] = useState(null);
 
   const sequence = useRef(0);
   const editorRef = useRef(null);
@@ -174,30 +175,40 @@ export default function SpecificationEditorPage({
       if (request !== sequence.current) return;
       if (!res.ok) return showToast(res.error, "warning");
       const generated = typeof res.spec === "string" ? JSON.parse(res.spec) : res.spec;
-      const candidate = specObject ? synchronizeSpecification(specObject, generated, generatedBase) : generated;
-      const text = JSON.stringify(candidate, null, 2);
-      const checked = await parseSpecification(text, "json");
-      if (request !== sequence.current) return;
-      if (!checked.report?.is_valid) return showToast(checked.error || "Generated candidate failed validation. Current draft retained.", "warning");
-      if (specObject) {
-        const removed = [];
-        for (const [path, item] of Object.entries(specObject.paths || {})) {
-          for (const method of Object.keys(item)) {
-            if (item[method]?.responses && !candidate.paths?.[path]?.[method]) removed.push(method.toUpperCase() + " " + path);
-          }
-        }
-        const removals = removed.length ? "\nRemoved or renamed operations: " + removed.join(", ") : "";
-        if (!window.confirm("Apply the validated source revision? Matching documentation is preserved. This replaces the raw draft with JSON." + removals)) return;
+      if (!specObject) {
+        const text = JSON.stringify(generated, null, 2);
+        const checked = await parseSpecification(text, "json");
+        if (request !== sequence.current) return;
+        if (!checked.report?.is_valid) return showToast(checked.error || "Generated candidate failed validation. Current draft retained.", "warning");
+        setFormat("json");
+        setRawText(text);
+        setValidationReport(checked.report);
+        onDraftChange?.({ text, format: "json", status: "valid", report: checked.report }, checked.spec, generated);
+        return;
       }
-      setFormat("json");
-      setRawText(text);
-      setValidationReport(checked.report);
-      onDraftChange?.({ text, format: "json", status: "valid", report: checked.report }, checked.spec, generated);
+      const plan = buildSyncReviewPlan(specObject, generated, generatedBase, project);
+      setPendingSyncPlan(plan);
     } catch (err) {
       if (request === sequence.current) showToast(err.message, "warning");
     } finally {
       if (request === sequence.current) setIsGenerating(false);
     }
+  }
+
+  async function handleAcceptSyncPlan() {
+    if (!pendingSyncPlan?.candidate) return;
+    const text = JSON.stringify(pendingSyncPlan.candidate, null, 2);
+    const checked = await parseSpecification(text, "json");
+    if (!checked.report?.is_valid) {
+      showToast(checked.error || "Candidate failed validation. Current draft retained.", "warning");
+      return;
+    }
+    setFormat("json");
+    setRawText(text);
+    setValidationReport(checked.report);
+    onDraftChange?.({ text, format: "json", status: "valid", report: checked.report }, checked.spec, pendingSyncPlan.generated);
+    setPendingSyncPlan(null);
+    showToast("Synchronized specification with preserved authored documentation.", "success");
   }
 
   async function handleFormatChange(nextFormat) {
@@ -513,6 +524,14 @@ export default function SpecificationEditorPage({
                     <span className="badge bg-info-subtle text-info-emphasis border me-2">
                       {ver.authorSource}
                     </span>
+                    {ver.reason && (
+                      <span className="badge bg-secondary-subtle text-secondary border me-2">
+                        {ver.reason}
+                      </span>
+                    )}
+                    {ver.fingerprint && (
+                      <code className="text-muted me-2">{ver.fingerprint}</code>
+                    )}
                     <span className="text-muted sc-tabular-nums">
                       {new Date(ver.createdAt).toLocaleString()}
                     </span>
@@ -539,6 +558,56 @@ export default function SpecificationEditorPage({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Source Synchronization Review Plan (6B.4) */}
+      {pendingSyncPlan && (
+        <section className="sc-card p-3 mb-3 small border-primary" aria-label="Source synchronization review plan">
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div>
+              <div className="fw-bold">Source Synchronization Review Plan</div>
+              <div className="text-muted">
+                Baseline: <code>{pendingSyncPlan.baselineIdentity}</code> → Target: <code>{pendingSyncPlan.targetIdentity}</code>
+              </div>
+            </div>
+            <div className="d-flex gap-2">
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary"
+                onClick={() => {
+                  setPendingSyncPlan(null);
+                  showToast("Synchronization cancelled; current specification retained.", "success");
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={!pendingSyncPlan.candidate || pendingSyncPlan.conflicts.length > 0}
+                onClick={handleAcceptSyncPlan}
+              >
+                Accept &amp; Merge
+              </button>
+            </div>
+          </div>
+          <div className="d-flex flex-wrap gap-2 mb-2">
+            <span className="badge bg-success-subtle text-success border">+{pendingSyncPlan.additions.length} added</span>
+            <span className="badge bg-danger-subtle text-danger border">-{pendingSyncPlan.removals.length} removed</span>
+            <span className="badge bg-warning-subtle text-warning-emphasis border">~{pendingSyncPlan.changes.length} changed</span>
+            <span className="badge bg-primary-subtle text-primary border">{pendingSyncPlan.retainedDocs.length} docs retained</span>
+          </div>
+          {pendingSyncPlan.unknowns.length > 0 && (
+            <div className="alert alert-warning py-1 px-2 mb-2">
+              <strong>Unknowns / Rename Ambiguity:</strong> {pendingSyncPlan.unknowns.join(" ")}
+            </div>
+          )}
+          {pendingSyncPlan.conflicts.length > 0 && (
+            <div className="alert alert-danger py-1 px-2 mb-2">
+              <strong>Conflicts blocking auto-merge:</strong> {pendingSyncPlan.conflicts.join(" ")}
             </div>
           )}
         </section>

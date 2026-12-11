@@ -194,7 +194,11 @@ class RouteExtractor:
             cache_misses=cache_misses,
         )
 
-    def extract_from_zip(self, zip_source: Union[str, Path, bytes]) -> ExtractionResult:
+    def extract_from_zip(
+        self,
+        zip_source: Union[str, Path, bytes],
+        subfolder: Optional[str] = None,
+    ) -> ExtractionResult:
         """Safely extract all routes from a .zip archive with Zip-Slip protection."""
         with Timer() as timer:
             try:
@@ -215,9 +219,36 @@ class RouteExtractor:
                     parse_duration_ms=timer.duration_ms,
                 )
 
-            framework = self.reader.detect_framework(source_files)
             initial_diagnostics: List[Diagnostic] = []
-            if framework == "unsupported":
+            if subfolder:
+                clean_sub = subfolder.strip().strip("/\\").replace("\\", "/")
+                if clean_sub:
+                    if ".." in clean_sub.split("/"):
+                        raise ValueError("Invalid repository subfolder.")
+                    filtered: List[SourceFile] = []
+                    for sf in source_files:
+                        norm = sf.relative_path.replace("\\", "/")
+                        # GitHub zipballs wrap files in a single top-level <owner>-<repo>-<sha>/ directory.
+                        stripped = norm.split("/", 1)[1] if "/" in norm else norm
+                        if (
+                            norm == clean_sub
+                            or norm.startswith(f"{clean_sub}/")
+                            or stripped == clean_sub
+                            or stripped.startswith(f"{clean_sub}/")
+                        ):
+                            filtered.append(sf)
+                    source_files = filtered
+                    if not source_files:
+                        initial_diagnostics.append(
+                            Diagnostic.create(
+                                code=DiagnosticCode.SC_E001,
+                                file=clean_sub,
+                                custom_message=f"No supported source files found under subfolder '{clean_sub}'.",
+                            )
+                        )
+
+            framework = self.reader.detect_framework(source_files)
+            if source_files and framework == "unsupported":
                 initial_diagnostics.append(
                     Diagnostic.create(
                         code=DiagnosticCode.SC_E001,

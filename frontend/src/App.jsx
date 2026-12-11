@@ -128,6 +128,7 @@ export default function App() {
   const [aiExternalPrompt, setAiExternalPrompt] = useState(null);
   const [aiEndpointCleared, setAiEndpointCleared] = useState(false);
   const [lastPatchUndo, setLastPatchUndo] = useState(null);
+  const [testingBaseUrl, setTestingBaseUrl] = useState("");
   const aiLauncherRef = useRef(null);
   const [theme, setTheme] = useState(readInitialTheme);
   const parseMetadata = state.parseMetadata || emptyMetadata();
@@ -811,11 +812,76 @@ export default function App() {
             if (screen === "analysis") setExplorerState(prev => ({ ...createDefaultExplorerState(state.endpoints), selectedKey: prev.selectedKey, documentedOnly }));
             setActiveScreen(screen);
           }} />}
-          {activeScreen === "testing" && <section>
-            <h1>API Testing</h1>
-            <p>Revision {currentSpecRevision}. Requests use the server selected in the interactive reference.</p>
-            <SwaggerPreview spec={state.specs?.["parsed-preview"]} theme={theme} allowDownload={false} />
-          </section>}
+          {activeScreen === "testing" && (
+            <section className="pb-4" aria-label="API Testing workspace">
+              <div className="sc-page-header">
+                <div>
+                  <h1 className="sc-page-title">API Testing</h1>
+                  <p className="sc-page-subtitle">
+                    Revision <code>{currentSpecRevision}</code>
+                    {explorerState.selectedKey ? (
+                      <>
+                        {" "}· Selected: <code>{explorerState.selectedKey}</code>
+                      </>
+                    ) : null}
+                  </p>
+                </div>
+                <div className="d-flex align-items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    onClick={() => setActiveScreen("analysis")}
+                  >
+                    Back to Explorer
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary"
+                    onClick={() => setActiveScreen("editor")}
+                  >
+                    Open in Editor
+                  </button>
+                </div>
+              </div>
+
+              <div className="sc-card p-3 mb-3 small">
+                <div className="row g-2 align-items-end">
+                  <div className="col-12 col-md-7">
+                    <label htmlFor="testing-base-url" className="form-label mb-1 fw-semibold">
+                      Local Environment Base URL (Session-only, never exported)
+                    </label>
+                    <input
+                      id="testing-base-url"
+                      type="url"
+                      className="form-control form-control-sm font-monospace"
+                      placeholder="https://staging.api.example.com or http://localhost:8000"
+                      value={testingBaseUrl}
+                      onChange={(e) => setTestingBaseUrl(e.target.value)}
+                    />
+                  </div>
+                  <div className="col-12 col-md-5 text-muted">
+                    <strong>Real vs Mock:</strong> Requests sent through Scalar hit the selected server URL; sample payloads are illustrative only (contract verification lands in 6D).
+                  </div>
+                </div>
+              </div>
+
+              <SwaggerPreview
+                spec={
+                  state.specs?.["parsed-preview"] && testingBaseUrl.trim()
+                    ? {
+                        ...state.specs["parsed-preview"],
+                        servers: [
+                          { url: testingBaseUrl.trim(), description: "Local testing override" },
+                          ...(state.specs["parsed-preview"].servers || []),
+                        ],
+                      }
+                    : state.specs?.["parsed-preview"]
+                }
+                theme={theme}
+                allowDownload={false}
+              />
+            </section>
+          )}
           {activeScreen === "import" && (
             <CodebaseImportPage
               key={`${state.project.projectId}:${workspaceEpoch}`}
@@ -860,8 +926,10 @@ export default function App() {
                 setActiveScreen("editor");
               }}
               onTestInReference={(ep) => {
-                setSpecViewRequest({ mode: "swagger", path: ep.path, nonce: Date.now() });
-                setActiveScreen("editor");
+                if (ep) {
+                  setExplorerState((prev) => ({ ...prev, selectedKey: getEndpointKey(ep) }));
+                }
+                setActiveScreen("testing");
               }}
               onAskAiAboutEndpoint={(ep, customPrompt) => {
                 setAiEndpointCleared(false);

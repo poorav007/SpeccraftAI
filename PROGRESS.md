@@ -9,7 +9,7 @@
 | 3–4 | AI, history, drift, graph, verification and PR comparison landed in `5351932`. Existing feature coverage does not establish full roadmap acceptance. |
 | 5 | `5d47881` explicitly records **partial** completion. Device-local workspaces exist. Authenticated shared projects and publishing remain open. |
 | 6A | **Local implementation and automated verification finished.** Local changes cover preview-only GitHub comments, public reads, overlay isolation, persistence/recovery, revision-aware edits and exports, structural diff evidence, and import verification. No phase signoff or deployment. |
-| 6B | Project Overview, project activity, return routing and initial Testing destination implemented locally. Frontend suite 82 passed; production build passed with size warning. Browser smoke passed for first visit, saved-project return, filtered Explorer, back navigation and Testing deep link. Review activity awaits real review import/submit events in 6M. 6B.2 onward pending. |
+| 6B | **Local implementation and automated verification finished (6B.1–6B.5).** Added flexible OpenAPI JSON/YAML/URL import with SSRF-guarded server fetch and spec-only provenance, GitHub subfolder filtering, Explorer resource/evidence/quality filters, per-field provenance and nested `$ref`/schema tree + Quality inspector tab, non-destructive Source Synchronization Review Plan with snapshot reasons/fingerprints, and dedicated `#testing` API Testing workspace + 6M mobile review roadmap note. Pending owner review, commit, and approval before starting 6C. |
 
 ## Verification on record
 

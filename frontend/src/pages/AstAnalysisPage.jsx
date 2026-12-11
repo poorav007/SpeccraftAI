@@ -36,6 +36,9 @@ function groupEndpoints(endpoints = [], groupBy = "tag") {
     let groupName = "General";
     if (groupBy === "module") {
       groupName = ep.source_file || "inline";
+    } else if (groupBy === "resource") {
+      const segment = String(ep.path || "").split("/").filter(Boolean)[0];
+      groupName = segment ? `/${segment}` : "Root";
     } else if (groupBy === "tag") {
       if (Array.isArray(ep.tags) && ep.tags.length > 0) {
         groupName = ep.tags[0];
@@ -133,16 +136,49 @@ export default function AstAnalysisPage({
     [qualityReport.issues, qualitySeverityFilter, qualityCategoryFilter]
   );
 
-  const filteredEndpoints = useMemo(
-    () =>
-      filterEndpoints(explorerState.documentedOnly ? endpoints.filter(ep => ep.description?.trim()) : endpoints, {
-        search: explorerState.search,
-        method: explorerState.method,
-        tag: explorerState.tag,
-        hasWarningsOnly: explorerState.hasWarningsOnly,
-      }),
-    [endpoints, explorerState.documentedOnly, explorerState.search, explorerState.method, explorerState.tag, explorerState.hasWarningsOnly]
-  );
+  const filteredEndpoints = useMemo(() => {
+    const issueKeys = new Set(
+      qualityReport.issues
+        .filter((i) => i.method && i.path)
+        .map((i) => `${String(i.method).toUpperCase()} ${i.path}`)
+    );
+    let base = explorerState.documentedOnly ? endpoints.filter((ep) => ep.description?.trim()) : endpoints;
+    if (explorerState.evidence && explorerState.evidence !== "ALL") {
+      base = base.filter((ep) => {
+        const origin = ep?.provenance?.origin_type || (ep?._aiDrafted ? "ai-suggested" : ep?.source_file ? "code-derived" : "unknown");
+        const normalized =
+          origin === "code-derived"
+            ? ep?.source_file && ep?.line_number >= 1
+              ? "source-verified"
+              : "inferred"
+            : origin === "fallback-derived"
+              ? "inferred"
+              : origin;
+        return normalized === explorerState.evidence;
+      });
+    }
+    if (explorerState.qualityFilter === "has-issues") {
+      base = base.filter((ep) => issueKeys.has(`${String(ep.method || "").toUpperCase()} ${ep.path}`));
+    } else if (explorerState.qualityFilter === "clean") {
+      base = base.filter((ep) => !issueKeys.has(`${String(ep.method || "").toUpperCase()} ${ep.path}`));
+    }
+    return filterEndpoints(base, {
+      search: explorerState.search,
+      method: explorerState.method,
+      tag: explorerState.tag,
+      hasWarningsOnly: explorerState.hasWarningsOnly,
+    });
+  }, [
+    endpoints,
+    qualityReport.issues,
+    explorerState.documentedOnly,
+    explorerState.evidence,
+    explorerState.qualityFilter,
+    explorerState.search,
+    explorerState.method,
+    explorerState.tag,
+    explorerState.hasWarningsOnly,
+  ]);
 
   const groupedEndpoints = useMemo(
     () => groupEndpoints(filteredEndpoints, explorerState.groupBy),
@@ -154,6 +190,14 @@ export default function AstAnalysisPage({
     const match = endpoints.find((ep) => getEndpointKey(ep) === explorerState.selectedKey);
     return match || filteredEndpoints[0] || endpoints[0];
   }, [endpoints, filteredEndpoints, explorerState.selectedKey]);
+
+  const selectedEndpointQualityIssues = useMemo(() => {
+    if (!selectedEndpoint) return [];
+    const m = String(selectedEndpoint.method || "").toUpperCase();
+    return qualityReport.issues.filter(
+      (issue) => String(issue.method || "").toUpperCase() === m && issue.path === selectedEndpoint.path
+    );
+  }, [qualityReport.issues, selectedEndpoint]);
 
   const totalEndpointWarnings = useMemo(
     () => endpoints.reduce((sum, ep) => sum + ((ep.warnings && ep.warnings.length) || 0), 0),
@@ -578,7 +622,7 @@ export default function AstAnalysisPage({
                                   ...explorerState,
                                   layoutMode: "explorer",
                                   selectedKey: getEndpointKey(targetEp),
-                                  activeTab: "overview",
+                                  activeTab: "quality",
                                 })
                               }
                             >
@@ -729,8 +773,39 @@ export default function AstAnalysisPage({
                     aria-label="Group endpoints"
                   >
                     <option value="tag">Group: Tag</option>
+                    <option value="resource">Group: Resource</option>
                     <option value="module">Group: File</option>
                     <option value="flat">Flat List</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="row g-2">
+                <div className="col-6">
+                  <select
+                    className="form-select form-select-sm"
+                    value={explorerState.evidence || "ALL"}
+                    onChange={(e) => setExplorerState({ ...explorerState, evidence: e.target.value })}
+                    aria-label="Filter by evidence"
+                  >
+                    <option value="ALL">All Evidence</option>
+                    <option value="source-verified">Source-verified</option>
+                    <option value="inferred">Inferred</option>
+                    <option value="human-authored">Human-authored</option>
+                    <option value="ai-suggested">AI-suggested</option>
+                    <option value="unknown">Unknown</option>
+                  </select>
+                </div>
+                <div className="col-6">
+                  <select
+                    className="form-select form-select-sm"
+                    value={explorerState.qualityFilter || "ALL"}
+                    onChange={(e) => setExplorerState({ ...explorerState, qualityFilter: e.target.value })}
+                    aria-label="Filter by docs quality"
+                  >
+                    <option value="ALL">All Docs Quality</option>
+                    <option value="has-issues">Needs Docs</option>
+                    <option value="clean">Docs Complete</option>
                   </select>
                 </div>
               </div>
@@ -854,6 +929,7 @@ export default function AstAnalysisPage({
             schemas={schemas}
             spec={spec}
             project={project}
+            qualityIssues={selectedEndpointQualityIssues}
             activeTab={explorerState.activeTab}
             onTabChange={(tab) => setExplorerState({ ...explorerState, activeTab: tab })}
             onEditMetadata={openEditor}

@@ -28,8 +28,78 @@ const INSPECTOR_TABS = [
   { id: "responses", label: "Responses" },
   { id: "auth", label: "Authentication" },
   { id: "source", label: "Source & AST" },
+  { id: "quality", label: "Quality" },
   { id: "verify", label: "Verify Contract" },
 ];
+
+function getFieldProvenance(endpoint, hasValue = true) {
+  if (!hasValue) return { label: "unknown", cls: "bg-secondary-subtle text-secondary border border-secondary-subtle" };
+  const origin =
+    endpoint?.provenance?.origin_type ||
+    (endpoint?._aiDrafted ? "ai-suggested" : endpoint?.source_file ? "code-derived" : "unknown");
+  switch (origin) {
+    case "code-derived":
+      return endpoint?.source_file && endpoint?.line_number >= 1
+        ? { label: "source-verified", cls: "bg-primary-subtle text-primary border border-primary-subtle" }
+        : { label: "inferred", cls: "bg-warning-subtle text-warning-emphasis border border-warning-subtle" };
+    case "human-authored":
+      return { label: "human-authored", cls: "bg-success-subtle text-success border border-success-subtle" };
+    case "ai-suggested":
+      return { label: "ai-suggested", cls: "bg-info-subtle text-info-emphasis border border-info-subtle" };
+    case "fallback-derived":
+      return { label: "inferred", cls: "bg-warning-subtle text-warning-emphasis border border-warning-subtle" };
+    default:
+      return { label: "unknown", cls: "bg-secondary-subtle text-secondary border border-secondary-subtle" };
+  }
+}
+
+function resolveSchemaRef(refStr, schemas = {}) {
+  if (!refStr || typeof refStr !== "string") return null;
+  const name = refStr.split("/").pop();
+  return schemas[refStr] || schemas[name] || null;
+}
+
+function SchemaNodeTree({ name, schema, schemas = {}, depth = 0 }) {
+  if (!schema || depth > 5) return null;
+  const resolved = schema.$ref ? resolveSchemaRef(schema.$ref, schemas) : null;
+  const target = resolved || schema;
+  const nestedProps = target?.properties ? Object.entries(target.properties) : [];
+  const arrayItem = target?.type === "array" && target.items ? target.items : null;
+  const hasChildren = nestedProps.length > 0 || Boolean(arrayItem);
+  const typeLabel = schema.$ref ? `$ref: ${schema.$ref}` : target?.type || "object";
+
+  if (!hasChildren) return null;
+
+  return (
+    <details className="mt-1 ms-2 border-start ps-2" open={depth < 1}>
+      <summary className="small text-secondary user-select-none" style={{ cursor: "pointer" }}>
+        <code>{name}</code> <span className="text-muted">({typeLabel})</span>
+      </summary>
+      <div className="d-flex flex-column gap-1 mt-1 small">
+        {nestedProps.map(([propName, propSchema]) => {
+          const propReq = (target.required || []).includes(propName);
+          const propType = propSchema.$ref ? propSchema.$ref : propSchema.type || "unknown";
+          return (
+            <div key={propName} className="ps-1">
+              <code>{propName}</code>:{" "}
+              <span className="text-muted">{propType}</span>
+              {propReq && <span className="badge bg-danger-subtle text-danger border ms-1" style={{ fontSize: "10px" }}>required</span>}
+              {propSchema.description && <span className="text-secondary ms-1">— {propSchema.description}</span>}
+              <SchemaNodeTree name={propName} schema={propSchema} schemas={schemas} depth={depth + 1} />
+            </div>
+          );
+        })}
+        {arrayItem && (
+          <div className="ps-1">
+            <code>items[]</code>:{" "}
+            <span className="text-muted">{arrayItem.$ref || arrayItem.type || "object"}</span>
+            <SchemaNodeTree name={`${name}[]`} schema={arrayItem} schemas={schemas} depth={depth + 1} />
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
 
 function getOriginMeta(endpoint) {
   const origin =
@@ -52,11 +122,11 @@ function getOriginMeta(endpoint) {
 function buildGithubSourceUrl(project, sourceFile, lineNumber) {
   if (!project?.origin || !project.origin.startsWith("https://github.com/")) return null;
   if (!sourceFile || sourceFile === "inline" || sourceFile === "snippet.py") return null;
+  if (!lineNumber || Number(lineNumber) < 1) return null;
   const cleanOrigin = project.origin.replace(/\/$/, "").replace(/\.git$/, "");
   const cleanFile = String(sourceFile).replace(/^\/+/, "");
   const ref = (project.ref || "HEAD").trim() || "HEAD";
-  const lineSuffix = lineNumber ? `#L${lineNumber}` : "";
-  return `${cleanOrigin}/blob/${encodeURIComponent(ref)}/${cleanFile}${lineSuffix}`;
+  return `${cleanOrigin}/blob/${encodeURIComponent(ref)}/${cleanFile}#L${lineNumber}`;
 }
 
 /**
@@ -69,6 +139,7 @@ export default function EndpointInspector({
   schemas = {},
   spec = null,
   project = null,
+  qualityIssues = [],
   activeTab = "overview",
   onTabChange,
   onEditMetadata,
@@ -305,11 +376,21 @@ export default function EndpointInspector({
           <div className="d-flex flex-column gap-3">
             <div className="row g-3 small">
               <div className="col-sm-6">
-                <div className="text-muted mb-1">Operation ID</div>
+                <div className="text-muted mb-1 d-flex align-items-center gap-2">
+                  <span>Operation ID</span>
+                  <span className={`badge ${getFieldProvenance(endpoint, Boolean(endpoint.operation_id)).cls}`} style={{ fontSize: "10px" }}>
+                    {getFieldProvenance(endpoint, Boolean(endpoint.operation_id)).label}
+                  </span>
+                </div>
                 <code>{endpoint.operation_id || "Unknown (not set)"}</code>
               </div>
               <div className="col-sm-6">
-                <div className="text-muted mb-1">Tags</div>
+                <div className="text-muted mb-1 d-flex align-items-center gap-2">
+                  <span>Tags</span>
+                  <span className={`badge ${getFieldProvenance(endpoint, (endpoint.tags || []).length > 0).cls}`} style={{ fontSize: "10px" }}>
+                    {getFieldProvenance(endpoint, (endpoint.tags || []).length > 0).label}
+                  </span>
+                </div>
                 {(endpoint.tags || []).length > 0 ? (
                   <div className="d-flex flex-wrap gap-1">
                     {endpoint.tags.map((t) => (
@@ -323,7 +404,12 @@ export default function EndpointInspector({
                 )}
               </div>
               <div className="col-12">
-                <div className="text-muted mb-1">Documentation &amp; Description</div>
+                <div className="text-muted mb-1 d-flex align-items-center gap-2">
+                  <span>Documentation &amp; Description</span>
+                  <span className={`badge ${getFieldProvenance(endpoint, Boolean(endpoint.description)).cls}`} style={{ fontSize: "10px" }}>
+                    {getFieldProvenance(endpoint, Boolean(endpoint.description)).label}
+                  </span>
+                </div>
                 <div className="p-3 rounded border" style={{ background: "var(--sc-elevated)" }}>
                   {endpoint.description ? (
                     <p className="mb-0" style={{ whiteSpace: "pre-wrap" }}>{endpoint.description}</p>
@@ -499,7 +585,10 @@ export default function EndpointInspector({
                           const fType = schema.type || schema.$ref || "unknown";
                           return (
                             <tr key={field}>
-                              <td><code>{field}</code></td>
+                              <td>
+                                <code>{field}</code>
+                                <SchemaNodeTree name={field} schema={schema} schemas={schemas} depth={0} />
+                              </td>
                               <td><code>{fType}</code></td>
                               <td>
                                 {isReq ? (
@@ -653,7 +742,9 @@ export default function EndpointInspector({
                     <ExternalLink size={12} aria-hidden="true" />
                   </a>
                 ) : (
-                  <span className="badge bg-secondary border">Local / Inline Source</span>
+                  <span className="badge bg-secondary border">
+                    {project?.sourceKind === "openapi-spec" ? "Spec-only import (no source file)" : "Local / Inline Source"}
+                  </span>
                 )}
               </div>
 
@@ -696,6 +787,54 @@ export default function EndpointInspector({
                 {JSON.stringify(endpoint, null, 2)}
               </pre>
             </details>
+          </div>
+        )}
+
+        {activeTab === "quality" && (
+          <div className="d-flex flex-column gap-3 small">
+            {project?.sourceKind === "openapi-spec" && (
+              <div className="alert alert-info py-2 px-3 mb-0">
+                Spec-only project: source-code AST inference is unavailable because no repository or route code was imported.
+              </div>
+            )}
+            {qualityIssues.length === 0 ? (
+              <div className="p-4 text-center border rounded" style={{ background: "var(--sc-elevated)" }}>
+                <p className="text-muted mb-2">No documentation quality issues detected for this endpoint.</p>
+              </div>
+            ) : (
+              <div className="d-flex flex-column gap-2">
+                {qualityIssues.map((issue) => (
+                  <div key={issue.id} className="p-3 rounded border d-flex flex-wrap justify-content-between align-items-center gap-2" style={{ background: "var(--sc-elevated)" }}>
+                    <div>
+                      <div className="d-flex align-items-center gap-2 mb-1">
+                        <span className="badge bg-warning-subtle text-warning-emphasis border text-uppercase">{issue.severity}</span>
+                        <span className="badge bg-secondary-subtle text-secondary border">{issue.category}</span>
+                        {issue.property && <code>{issue.property}</code>}
+                      </div>
+                      <div>{issue.reason || issue.message}</div>
+                    </div>
+                    <div className="d-flex align-items-center gap-1">
+                      {onEditMetadata && (
+                        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => onEditMetadata(endpoint)}>
+                          Edit Metadata
+                        </button>
+                      )}
+                      {onInspectInSpec && (
+                        <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => onInspectInSpec(endpoint)}>
+                          Open in Spec
+                        </button>
+                      )}
+                      {onAskAi && (
+                        <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => onAskAi(endpoint, `Help fix quality issue: ${issue.reason || issue.message}`)}>
+                          <Sparkles size={12} aria-hidden="true" />
+                          <span className="ms-1">Ask AI</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

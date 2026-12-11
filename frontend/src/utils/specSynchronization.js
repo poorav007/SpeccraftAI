@@ -61,3 +61,72 @@ export function synchronizeSpecification(previous, generated, base) {
   if (!base) result.components.schemas = { ...previous.components?.schemas, ...result.components?.schemas };
   return result;
 }
+
+export function buildSyncReviewPlan(previous, generated, base = null, project = null) {
+  const prevPaths = previous?.paths || {};
+  const genPaths = generated?.paths || {};
+  const additions = [];
+  const removals = [];
+  const changes = [];
+  const retainedDocs = [];
+  const conflicts = [];
+  const unknowns = [];
+
+  for (const [path, item] of Object.entries(genPaths)) {
+    for (const [method, op] of Object.entries(item || {})) {
+      if (!METHODS.has(method)) continue;
+      const key = `${method.toUpperCase()} ${path}`;
+      const oldOp = prevPaths[path]?.[method];
+      if (!oldOp) {
+        additions.push(key);
+      } else {
+        const hasAuthoredDocs = Boolean(oldOp.summary || oldOp.description || (oldOp.tags && oldOp.tags.length));
+        if (hasAuthoredDocs) retainedDocs.push(key);
+        const structChanged =
+          JSON.stringify(oldOp.parameters || []) !== JSON.stringify(op?.parameters || []) ||
+          JSON.stringify(oldOp.requestBody || null) !== JSON.stringify(op?.requestBody || null) ||
+          JSON.stringify(Object.keys(oldOp.responses || {}).sort()) !== JSON.stringify(Object.keys(op?.responses || {}).sort());
+        if (structChanged) changes.push(key);
+      }
+    }
+  }
+
+  for (const [path, item] of Object.entries(prevPaths)) {
+    for (const method of Object.keys(item || {})) {
+      if (!METHODS.has(method)) continue;
+      if (!genPaths[path]?.[method]) {
+        removals.push(`${method.toUpperCase()} ${path}`);
+      }
+    }
+  }
+
+  if (additions.length > 0 && removals.length > 0) {
+    unknowns.push(
+      `Possible rename or route move: ${removals.length} removed (${removals.slice(0, 3).join(", ")}) alongside ${additions.length} added (${additions.slice(0, 3).join(", ")}).`
+    );
+  }
+
+  let candidate = null;
+  try {
+    candidate = previous ? synchronizeSpecification(previous, generated, base) : generated;
+  } catch (err) {
+    conflicts.push(err?.message || "Synchronization conflict requires manual review.");
+  }
+
+  return {
+    baselineIdentity: project?.specSourceRevision
+      ? `rev ${project.specRevision || 1} (${String(project.specSourceRevision).slice(0, 8)})`
+      : "Initial spec",
+    targetIdentity: project?.sourceRevision
+      ? `source ${String(project.sourceRevision).slice(0, 8)}`
+      : "Current extracted source",
+    additions,
+    removals,
+    changes,
+    retainedDocs,
+    conflicts,
+    unknowns,
+    candidate,
+    generated,
+  };
+}

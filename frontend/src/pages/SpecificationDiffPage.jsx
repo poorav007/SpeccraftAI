@@ -509,6 +509,19 @@ export default function SpecificationDiffPage({
         </div>
       </details>
 
+      {/* 6B.5 Mobile Review Entry Point (nonfunctional roadmap note until 6M) */}
+      {diffReport && !error && (
+        <div className="alert alert-secondary py-2 px-3 small mb-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <strong>Review on mobile</strong>{" "}
+            <span className="text-muted">
+              — Planned for Phase 6M (cross-device API Swipe session transfer). Desktop review remains active.
+            </span>
+          </div>
+          <span className="badge bg-secondary-subtle text-secondary border">Roadmap (6M)</span>
+        </div>
+      )}
+
       {/* Summary KPI Cards */}
       <div className="row g-3 mb-4">
         <div className="col-6 col-md-3">

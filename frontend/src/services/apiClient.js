@@ -532,12 +532,17 @@ export async function exportHandoffHtml(
 /**
  * Fetches & parses a public GitHub repository URL via backend /api/parse/github.
  */
-export async function parseGithubRepo(repoUrl, ref = null, projectId = null, signal = null) {
+export async function parseGithubRepo(repoUrl, ref = null, projectId = null, signal = null, subfolder = null) {
   try {
     const res = await fetchWithTimeout(`${API_BASE_URL}/parse/github`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo_url: repoUrl, ref: ref || null, ...(projectId ? { project_id: projectId } : {}) }),
+      body: JSON.stringify({
+        repo_url: repoUrl,
+        ref: ref || null,
+        ...(subfolder ? { subfolder } : {}),
+        ...(projectId ? { project_id: projectId } : {}),
+      }),
       signal,
     }, 45000);
     const body = await res.json();
@@ -550,6 +555,58 @@ export async function parseGithubRepo(repoUrl, ref = null, projectId = null, sig
       return { ok: false, aborted: true, error: "Import cancelled." };
     }
     return { ok: false, error: err.message || "Failed to import GitHub repository." };
+  }
+}
+
+/**
+ * Imports and validates an OpenAPI JSON/YAML document as a spec-only project.
+ */
+export async function importOpenApiSpec(text, format = null, signal = null) {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE_URL}/spec/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, ...(format ? { format } : {}) }),
+      signal,
+    }, 20000);
+    const body = await res.json();
+    if (!res.ok) {
+      const detail = body.detail;
+      const msg = typeof detail === "object" && detail !== null ? detail.message : detail;
+      return { ok: false, error: msg || `OpenAPI import failed (${res.status})`, report: detail?.report || null };
+    }
+    return { ok: true, result: body };
+  } catch (err) {
+    if (err.name === "AbortError" && signal?.aborted) {
+      return { ok: false, aborted: true, error: "Import cancelled." };
+    }
+    return { ok: false, error: err.message || "Failed to import OpenAPI specification." };
+  }
+}
+
+/**
+ * Safely fetches and imports a public OpenAPI JSON/YAML URL via backend SSRF-guarded endpoint.
+ */
+export async function fetchOpenApiSpecUrl(url, signal = null) {
+  try {
+    const res = await fetchWithTimeout(`${API_BASE_URL}/spec/fetch-url`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+      signal,
+    }, 25000);
+    const body = await res.json();
+    if (!res.ok) {
+      const detail = body.detail;
+      const msg = typeof detail === "object" && detail !== null ? detail.message : detail;
+      return { ok: false, error: msg || `OpenAPI URL import failed (${res.status})`, report: detail?.report || null };
+    }
+    return { ok: true, result: body };
+  } catch (err) {
+    if (err.name === "AbortError" && signal?.aborted) {
+      return { ok: false, aborted: true, error: "Import cancelled." };
+    }
+    return { ok: false, error: err.message || "Failed to fetch OpenAPI URL." };
   }
 }
 

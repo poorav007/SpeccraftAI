@@ -9,6 +9,25 @@ export const emptyMetadata = () => ({
 
 export function applyImport(state, incoming, revision) {
   const same = state.project?.origin === incoming.origin;
+  const nextRevision = Number(state.project?.specRevision || 1) + 1;
+  const isSpecOnly = Boolean(incoming.openApiSpec);
+  const nextSpecs = isSpecOnly
+    ? { ...(same ? state.specs : {}), "parsed-preview": incoming.openApiSpec }
+    : same
+      ? state.specs
+      : {};
+  const nextDraft = isSpecOnly
+    ? {
+        text: incoming.openApiText || JSON.stringify(incoming.openApiSpec, null, 2),
+        format: incoming.openApiFormat || "json",
+        status: "valid",
+        report: incoming.validationReport || { is_valid: true, errors: [], warnings: [] },
+        validatedRevision: nextRevision,
+      }
+    : same
+      ? state.draft
+      : null;
+
   return {
     ...state,
     schemaVersion: 2,
@@ -18,21 +37,30 @@ export function applyImport(state, incoming, revision) {
       name: incoming.origin,
       origin: incoming.origin,
       ref: incoming.ref || null,
+      subfolder: incoming.subfolder ?? (same ? state.project?.subfolder || null : null),
       importId: revision,
-      sourceKind: incoming.origin?.startsWith("https://") ? "github" : incoming.origin?.startsWith("file:") ? "file" : "snippet",
-      specRevision: Number(state.project?.specRevision || 1) + 1,
+      sourceKind:
+        incoming.sourceKind ||
+        (isSpecOnly
+          ? "openapi-spec"
+          : incoming.origin?.startsWith("https://")
+            ? "github"
+            : incoming.origin?.startsWith("file:")
+              ? "file"
+              : "snippet"),
+      specRevision: nextRevision,
       sourceFingerprint: incoming.fingerprint || null,
       sourceRevision: incoming.fingerprint || revision,
-      specSourceRevision: same ? state.project.specSourceRevision : null,
+      specSourceRevision: isSpecOnly ? (incoming.fingerprint || revision) : same ? state.project.specSourceRevision : null,
     },
-    endpoints: same ? mergeEndpointDocs(incoming.endpoints || [], state.specs?.["parsed-preview"], state.endpoints) : incoming.endpoints || [],
-    specs: same ? state.specs : {},
-    draft: same ? state.draft : null,
+    endpoints: same && !isSpecOnly ? mergeEndpointDocs(incoming.endpoints || [], state.specs?.["parsed-preview"], state.endpoints) : incoming.endpoints || [],
+    specs: nextSpecs,
+    draft: nextDraft,
     versions: same && Array.isArray(state.versions) ? state.versions : [],
     reviews: [],
     diff: null,
     parseMetadata: {
-      generatedSpec: same ? state.parseMetadata?.generatedSpec : null,
+      generatedSpec: same && !isSpecOnly ? state.parseMetadata?.generatedSpec : null,
       schemas: incoming.schemas || {},
       metrics: incoming.metrics || null,
       diagnostics: incoming.diagnostics || [],

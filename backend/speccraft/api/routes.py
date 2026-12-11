@@ -32,6 +32,7 @@ from speccraft.reader import MAX_ARCHIVE_SIZE_BYTES, ArchiveSecurityError
 from speccraft.route_extractor import RouteExtractor
 from speccraft.schema_validator import OpenAPISchemaValidator, ValidationReport
 from speccraft.utils.path_safety import FileTooLargeError, PathSecurityError
+from speccraft.utils.url_safety import SSRFError, fetch_public_url_text
 
 api_router = APIRouter()
 
@@ -49,6 +50,132 @@ async def github_read(client, url, headers, limit=MAX_ARCHIVE_SIZE_BYTES):
 class ParseSpecificationRequest(BaseModel):
     text: str
     format: Literal["json", "yaml"] = "json"
+
+
+class ImportSpecRequest(BaseModel):
+    text: str = Field(..., min_length=1)
+    format: Optional[Literal["json", "yaml"]] = None
+
+
+class FetchSpecUrlRequest(BaseModel):
+    url: str = Field(..., min_length=1)
+
+
+_OPENAPI_METHODS = {"get", "post", "put", "delete", "patch", "options", "head", "trace"}
+
+
+def openapi_spec_to_endpoints(spec_dict: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Derive spec-only endpoint records without inventing source links or AST facts."""
+    endpoints: List[Dict[str, Any]] = []
+    paths = spec_dict.get("paths")
+    if isinstance(paths, dict):
+        for path_str, path_item in paths.items():
+            if not isinstance(path_item, dict):
+                continue
+            path_params = path_item.get("parameters") if isinstance(path_item.get("parameters"), list) else []
+            for method_key, operation in path_item.items():
+                if method_key.lower() not in _OPENAPI_METHODS or not isinstance(operation, dict):
+                    continue
+                op_params = operation.get("parameters") if isinstance(operation.get("parameters"), list) else []
+                endpoints.append({
+                    "method": method_key.upper(),
+                    "path": path_str,
+                    "operation_id": operation.get("operationId"),
+                    "summary": operation.get("summary") or "",
+                    "description": operation.get("description") or "",
+                    "tags": operation.get("tags") if isinstance(operation.get("tags"), list) else [],
+                    "parameters": [*path_params, *op_params],
+                    "request_body": operation.get("requestBody"),
+                    "responses": operation.get("responses") if isinstance(operation.get("responses"), dict) else {},
+                    "deprecated": bool(operation.get("deprecated", False)),
+                    "source_file": None,
+                    "line_number": None,
+                    "provenance": {
+                        "origin_type": "human-authored",
+                        "source_file": None,
+                        "line_number": None,
+                        "extraction_method": "openapi-import",
+                        "snippet_excerpt": [],
+                    },
+                })
+    components = spec_dict.get("components")
+    schemas = components.get("schemas", {}) if isinstance(components, dict) and isinstance(components.get("schemas"), dict) else {}
+    return endpoints, schemas
+
+
+def _parse_and_validate_spec_text(text: str, explicit_format: Optional[str] = None) -> Dict[str, Any]:
+    fmt = explicit_format
+    document = None
+    if fmt == "json":
+        document = json.loads(text)
+    elif fmt == "yaml":
+        document = yaml.safe_load(text)
+    else:
+        try:
+            document = json.loads(text)
+            fmt = "json"
+        except Exception:
+            document = yaml.safe_load(text)
+            fmt = "yaml"
+
+    if not isinstance(document, dict):
+        raise ValueError("Specification must be a JSON/YAML object.")
+    check_budget(document)
+    encoded = json.dumps(document, allow_nan=False)
+    if json.loads(encoded) != document:
+        raise ValueError("YAML must use JSON-compatible string mapping keys.")
+
+    report = OpenAPISchemaValidator().validate(document).model_dump()
+    if not report["is_valid"]:
+        first_err = report["errors"][0]["message"] if report["errors"] else "Specification failed OpenAPI validation."
+        raise HTTPException(
+            status_code=422,
+            detail={"message": first_err, "report": report},
+        )
+    endpoints, schemas = openapi_spec_to_endpoints(document)
+    return {
+        "spec": document,
+        "report": report,
+        "endpoints": endpoints,
+        "schemas": schemas,
+        "format": fmt,
+        "source_fingerprint": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+    }
+
+
+@api_router.post("/spec/import", summary="Import and Validate OpenAPI JSON/YAML Document")
+async def import_specification(payload: ImportSpecRequest) -> Dict[str, Any]:
+    """Parse and validate an uploaded/pasted OpenAPI specification as a spec-only project."""
+    try:
+        return _parse_and_validate_spec_text(payload.text, payload.format)
+    except HTTPException:
+        raise
+    except Exception as err:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid OpenAPI JSON/YAML specification: {err}",
+        )
+
+
+@api_router.post("/spec/fetch-url", summary="Safely Fetch and Import Public OpenAPI URL")
+async def fetch_specification_url(payload: FetchSpecUrlRequest) -> Dict[str, Any]:
+    """Fetch a public OpenAPI JSON/YAML URL with SSRF protection and validate it."""
+    try:
+        final_url, text = await fetch_public_url_text(payload.url)
+    except SSRFError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err))
+    except httpx.HTTPError as err:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch public OpenAPI URL: {err}")
+
+    try:
+        parsed = _parse_and_validate_spec_text(text, None)
+        return {**parsed, "resolved_url": final_url}
+    except HTTPException:
+        raise
+    except Exception as err:
+        raise HTTPException(status_code=422, detail=f"Fetched document is not a valid OpenAPI JSON/YAML specification: {err}")
 
 
 @api_router.post("/spec/parse")
@@ -81,6 +208,7 @@ class GitHubParseRequest(BaseModel):
     project_id: Optional[str] = None
     repo_url: str = Field(..., description="Public GitHub repo URL, e.g. https://github.com/owner/repo")
     ref: Optional[str] = Field(default=None, description="Optional branch, tag, or commit ref")
+    subfolder: Optional[str] = Field(default=None, description="Optional repository subfolder")
 
 
 class ReviewDecision(BaseModel):
@@ -440,7 +568,10 @@ async def parse_github_repo(payload: GitHubParseRequest) -> Dict[str, Any]:
             detail=f"Repository archive exceeds 10 MB limit ({len(resp.content)} bytes).",
         )
 
-    result = RouteExtractor().extract_from_zip(resp.content)
+    try:
+        result = RouteExtractor().extract_from_zip(resp.content, subfolder=payload.subfolder)
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(err))
     for d in result.diagnostics:
         if d.code.value == "SC-E002":
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=d.message)

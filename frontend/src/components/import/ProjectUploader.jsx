@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CheckCircle2,
   Code2,
+  FileText,
   FlaskConical,
   Info,
   Link2,
@@ -18,6 +19,8 @@ import { toast } from "sonner";
 import {
   checkBackendHealth,
   enrichEndpointDocs,
+  fetchOpenApiSpecUrl,
+  importOpenApiSpec,
   parseCodeSnippet,
   parseGithubRepo,
   uploadAndParseArchive,
@@ -71,13 +74,19 @@ export default function ProjectUploader({
     abortControllerRef.current?.abort();
   }, []);
 
-  const [mode, setMode] = useState("github"); // 'github', 'file', or 'code'
+  const [mode, setMode] = useState("github"); // 'github', 'file', 'code', or 'openapi'
   const [githubUrl, setGithubUrl] = useState(() =>
-    project?.origin?.startsWith("http") ? project.origin : ""
+    project?.origin?.startsWith("http") && project?.sourceKind !== "openapi-spec" ? project.origin : ""
   );
   const [githubRef, setGithubRef] = useState(() => project?.ref || "");
+  const [githubSubfolder, setGithubSubfolder] = useState(() => project?.subfolder || "");
   const [code, setCode] = useState(SAMPLE_FASTAPI_CODE);
   const [selectedFile, setSelectedFile] = useState(null);
+  const [specUrl, setSpecUrl] = useState(() =>
+    project?.sourceKind === "openapi-spec" && project?.origin?.startsWith("http") ? project.origin : ""
+  );
+  const [specText, setSpecText] = useState("");
+  const [specFile, setSpecFile] = useState(null);
   const [endpoints, setEndpoints] = useState(initialEndpoints);
   const [schemaCount, setSchemaCount] = useState(() => Object.keys(initialSchemas || {}).length);
   const [metrics, setMetrics] = useState(null);
@@ -197,6 +206,9 @@ export default function ProjectUploader({
       if (githubRef.trim() && /[\s~^:?*[\\]/.test(githubRef.trim())) {
         nextErrors.githubRef = "Branch or tag cannot contain spaces or Git ref wildcards.";
       }
+      if (githubSubfolder.trim() && githubSubfolder.trim().split(/[/\\]/).includes("..")) {
+        nextErrors.githubSubfolder = "Subfolder cannot contain '..' segments.";
+      }
     } else if (mode === "file") {
       if (!selectedFile) {
         nextErrors.file = "Choose a .zip archive or .py / .js / .ts source file first.";
@@ -205,6 +217,22 @@ export default function ProjectUploader({
       }
     } else if (mode === "code" && !code.trim()) {
       nextErrors.code = "Paste backend route code or load the labeled sample snippet first.";
+    } else if (mode === "openapi") {
+      const trimmedSpecUrl = specUrl.trim();
+      if (!trimmedSpecUrl && !specFile && !specText.trim()) {
+        nextErrors.openapi = "Enter a public OpenAPI URL, choose a .json/.yaml file, or paste an OpenAPI specification.";
+      } else if (trimmedSpecUrl) {
+        try {
+          const parsedUrl = new URL(trimmedSpecUrl);
+          if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+            nextErrors.openapi = "OpenAPI URL must begin with https:// or http://.";
+          } else if (parsedUrl.username || parsedUrl.password) {
+            nextErrors.openapi = "Public OpenAPI URLs cannot contain embedded credentials.";
+          }
+        } catch {
+          nextErrors.openapi = "Enter a valid OpenAPI URL (e.g. https://petstore3.swagger.io/api/v3/openapi.json).";
+        }
+      }
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -224,7 +252,9 @@ export default function ProjectUploader({
         ? githubUrl.trim().replace(/\/$/, "").replace(/\.git$/, "")
         : mode === "file"
           ? `file:${selectedFile?.name || ""}`
-          : "snippet";
+          : mode === "openapi"
+            ? specUrl.trim() || (specFile ? `spec:${specFile.name}` : "spec:pasted")
+            : "snippet";
     const projectId = project?.origin === origin ? project.projectId : crypto.randomUUID();
     setIsLoading(true);
     setProgressStage("fetching");
@@ -234,8 +264,181 @@ export default function ProjectUploader({
     try {
       let extractedData = null;
 
+      if (mode === "openapi") {
+        let specResult = null;
+        if (specUrl.trim()) {
+          if (backendOnline === true) {
+            const res = await fetchOpenApiSpecUrl(specUrl.trim(), controller.signal);
+            if (!res.ok) {
+              if (res.aborted) return;
+              const reportErrors = res.report?.errors?.map((e) => ({ severity: "error", message: `${e.path}: ${e.message}` })) || [];
+              if (reportErrors.length) setDiagnostics(reportErrors);
+              throw new Error(res.error);
+            }
+            specResult = res.result;
+          } else {
+            // Browser direct fetch when backend is offline (CORS permitting).
+            let rawText = "";
+            try {
+              const direct = await fetch(specUrl.trim(), { signal: controller.signal });
+              if (!direct.ok) throw new Error(`HTTP ${direct.status} from ${specUrl.trim()}`);
+              rawText = await direct.text();
+            } catch (fetchErr) {
+              if (fetchErr.name === "AbortError") return;
+              throw new Error(`Browser fetch failed (CORS or network error): ${fetchErr.message}`);
+            }
+            let parsedDoc = null;
+            try {
+              parsedDoc = JSON.parse(rawText);
+            } catch {
+              throw new Error("Offline browser fetch only supports JSON OpenAPI specs. Reconnect backend for YAML or SSRF-guarded server fetch.");
+            }
+            if (!parsedDoc || typeof parsedDoc !== "object" || !parsedDoc.openapi) {
+              throw new Error("Fetched JSON is not a valid OpenAPI 3.x specification.");
+            }
+            const endpointsFromDoc = [];
+            for (const [p, item] of Object.entries(parsedDoc.paths || {})) {
+              if (!item || typeof item !== "object") continue;
+              for (const [m, op] of Object.entries(item)) {
+                if (!["get", "post", "put", "delete", "patch", "options", "head", "trace"].includes(m.toLowerCase()) || !op || typeof op !== "object") continue;
+                endpointsFromDoc.push({
+                  method: m.toUpperCase(),
+                  path: p,
+                  operation_id: op.operationId || null,
+                  summary: op.summary || "",
+                  description: op.description || "",
+                  tags: Array.isArray(op.tags) ? op.tags : [],
+                  parameters: [...(Array.isArray(item.parameters) ? item.parameters : []), ...(Array.isArray(op.parameters) ? op.parameters : [])],
+                  request_body: op.requestBody || null,
+                  responses: op.responses || {},
+                  deprecated: Boolean(op.deprecated),
+                  source_file: null,
+                  line_number: null,
+                  provenance: { origin_type: "human-authored", source_file: null, line_number: null, extraction_method: "openapi-import", snippet_excerpt: [] },
+                });
+              }
+            }
+            specResult = {
+              spec: parsedDoc,
+              report: { is_valid: true, errors: [], warnings: [] },
+              endpoints: endpointsFromDoc,
+              schemas: parsedDoc.components?.schemas || {},
+              format: "json",
+              rawText,
+            };
+          }
+        } else {
+          const rawText = specFile ? await specFile.text() : specText;
+          const hintFormat = specFile?.name?.toLowerCase().endsWith(".json")
+            ? "json"
+            : specFile?.name?.toLowerCase().match(/\.ya?ml$/)
+              ? "yaml"
+              : null;
+          if (backendOnline === true) {
+            const res = await importOpenApiSpec(rawText, hintFormat, controller.signal);
+            if (!res.ok) {
+              if (res.aborted) return;
+              const reportErrors = res.report?.errors?.map((e) => ({ severity: "error", message: `${e.path}: ${e.message}` })) || [];
+              if (reportErrors.length) setDiagnostics(reportErrors);
+              throw new Error(res.error);
+            }
+            specResult = { ...res.result, rawText };
+          } else {
+            let parsedDoc = null;
+            try {
+              parsedDoc = JSON.parse(rawText);
+            } catch {
+              throw new Error("Offline OpenAPI import supports JSON only. Reconnect backend to import YAML.");
+            }
+            if (!parsedDoc || typeof parsedDoc !== "object" || !parsedDoc.openapi) {
+              throw new Error("Input JSON is not a valid OpenAPI 3.x specification.");
+            }
+            const endpointsFromDoc = [];
+            for (const [p, item] of Object.entries(parsedDoc.paths || {})) {
+              if (!item || typeof item !== "object") continue;
+              for (const [m, op] of Object.entries(item)) {
+                if (!["get", "post", "put", "delete", "patch", "options", "head", "trace"].includes(m.toLowerCase()) || !op || typeof op !== "object") continue;
+                endpointsFromDoc.push({
+                  method: m.toUpperCase(),
+                  path: p,
+                  operation_id: op.operationId || null,
+                  summary: op.summary || "",
+                  description: op.description || "",
+                  tags: Array.isArray(op.tags) ? op.tags : [],
+                  parameters: [...(Array.isArray(item.parameters) ? item.parameters : []), ...(Array.isArray(op.parameters) ? op.parameters : [])],
+                  request_body: op.requestBody || null,
+                  responses: op.responses || {},
+                  deprecated: Boolean(op.deprecated),
+                  source_file: null,
+                  line_number: null,
+                  provenance: { origin_type: "human-authored", source_file: null, line_number: null, extraction_method: "openapi-import", snippet_excerpt: [] },
+                });
+              }
+            }
+            specResult = {
+              spec: parsedDoc,
+              report: { is_valid: true, errors: [], warnings: [] },
+              endpoints: endpointsFromDoc,
+              schemas: parsedDoc.components?.schemas || {},
+              format: "json",
+              rawText,
+            };
+          }
+        }
+
+        if (request !== requestId.current) return;
+        setProgressStage("finalizing");
+        const specWarnings = (specResult.report?.warnings || []).map((w) => ({
+          severity: "warning",
+          message: `${w.path || "$"}: ${w.message}`,
+        }));
+        const saved = onParseSuccess?.({
+          origin,
+          projectId,
+          ref: null,
+          subfolder: null,
+          sourceKind: "openapi-spec",
+          endpoints: specResult.endpoints || [],
+          openApiSpec: specResult.spec,
+          openApiText: specResult.rawText || JSON.stringify(specResult.spec, null, 2),
+          openApiFormat: specResult.format || "json",
+          validationReport: specResult.report,
+          fingerprint: specResult.source_fingerprint || null,
+          schemas: specResult.schemas || {},
+          diagnostics: specWarnings,
+          orphanedOverlayKeys: [],
+          metrics: {
+            engine: "OpenAPI Specification Import (Spec-Only)",
+            filesScanned: 1,
+            totalLoc: (specResult.rawText || "").split(/\r?\n/).length,
+            durationMs: 0,
+          },
+        });
+        if (saved && !saved.ok) throw new Error(saved.error);
+
+        setEndpoints(specResult.endpoints || []);
+        setSchemaCount(Object.keys(specResult.schemas || {}).length);
+        setDiagnostics(specWarnings);
+        setMetrics({
+          filesScanned: 1,
+          totalLoc: (specResult.rawText || "").split(/\r?\n/).length,
+          durationMs: 0,
+          engine: "OpenAPI Specification Import (Spec-Only)",
+        });
+        const okMsg = `Imported OpenAPI specification with ${(specResult.endpoints || []).length} endpoint(s) (spec-only, no invented source links).`;
+        setStatus({ type: "success", message: okMsg });
+        toast.success(okMsg);
+        return;
+      }
+
       if (mode === "github") {
-        const res = await parseGithubRepo(githubUrl.trim(), githubRef.trim() || null, projectId, controller.signal);
+        const res = await parseGithubRepo(
+          githubUrl.trim(),
+          githubRef.trim() || null,
+          projectId,
+          controller.signal,
+          githubSubfolder.trim() || null
+        );
         if (!res.ok) {
           if (res.aborted) return;
           throw new Error(res.error);
@@ -296,6 +499,7 @@ export default function ProjectUploader({
           origin,
           projectId,
           ref: mode === "github" ? githubRef.trim() : null,
+          subfolder: mode === "github" ? (githubSubfolder.trim() || null) : null,
           endpoints: finalEndpoints,
           openApiSpec: null,
           fingerprint: extractedData.source_fingerprint,
@@ -486,6 +690,20 @@ export default function ProjectUploader({
               <Code2 size={14} aria-hidden="true" />
               <span>Direct Code Editor</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "openapi"}
+              className={`sc-segmented-btn ${mode === "openapi" ? "active" : ""}`}
+              onClick={() => {
+                setMode("openapi");
+                setFieldErrors({});
+                setStatus(null);
+              }}
+            >
+              <FileText size={14} aria-hidden="true" />
+              <span>OpenAPI Spec / URL</span>
+            </button>
           </div>
 
           <button
@@ -552,6 +770,26 @@ export default function ProjectUploader({
                   />
                   {fieldErrors.githubRef && (
                     <div className="invalid-feedback d-block">{fieldErrors.githubRef}</div>
+                  )}
+                </div>
+                <div className="col-12">
+                  <label htmlFor="github-subfolder-input" className="form-label">
+                    Subfolder (Optional)
+                  </label>
+                  <input
+                    id="github-subfolder-input"
+                    type="text"
+                    className={`form-control font-monospace ${fieldErrors.githubSubfolder ? "is-invalid" : ""}`}
+                    placeholder="services/orders-api"
+                    value={githubSubfolder}
+                    onChange={(e) => {
+                      setGithubSubfolder(e.target.value);
+                      if (fieldErrors.githubSubfolder) setFieldErrors((p) => ({ ...p, githubSubfolder: undefined }));
+                    }}
+                    aria-invalid={Boolean(fieldErrors.githubSubfolder)}
+                  />
+                  {fieldErrors.githubSubfolder && (
+                    <div className="invalid-feedback d-block">{fieldErrors.githubSubfolder}</div>
                   )}
                 </div>
               </div>
@@ -643,6 +881,68 @@ export default function ProjectUploader({
             </div>
           )}
 
+          {/* OpenAPI Spec / URL Mode */}
+          {mode === "openapi" && (
+            <div className="mb-3">
+              <div className="row g-3 mb-3">
+                <div className="col-12 col-md-7">
+                  <label htmlFor="openapi-url-input" className="form-label">
+                    Public OpenAPI JSON / YAML URL
+                  </label>
+                  <input
+                    id="openapi-url-input"
+                    type="url"
+                    className={`form-control font-monospace ${fieldErrors.openapi ? "is-invalid" : ""}`}
+                    placeholder="https://petstore3.swagger.io/api/v3/openapi.json"
+                    value={specUrl}
+                    onChange={(e) => {
+                      setSpecUrl(e.target.value);
+                      if (fieldErrors.openapi) setFieldErrors((p) => ({ ...p, openapi: undefined }));
+                    }}
+                    aria-invalid={Boolean(fieldErrors.openapi)}
+                  />
+                </div>
+                <div className="col-12 col-md-5">
+                  <label htmlFor="openapi-file-input" className="form-label">
+                    Or Upload OpenAPI File (.json / .yaml / .yml)
+                  </label>
+                  <input
+                    id="openapi-file-input"
+                    type="file"
+                    accept=".json,.yaml,.yml"
+                    className="form-control"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setSpecFile(file);
+                      if (fieldErrors.openapi) setFieldErrors((p) => ({ ...p, openapi: undefined }));
+                    }}
+                  />
+                </div>
+              </div>
+              <label htmlFor="openapi-paste-input" className="form-label">
+                Or Paste OpenAPI 3.x JSON / YAML
+              </label>
+              <textarea
+                id="openapi-paste-input"
+                className={`form-control font-monospace sc-code-surface ${fieldErrors.openapi ? "is-invalid" : ""}`}
+                rows={9}
+                value={specText}
+                onChange={(e) => {
+                  setSpecText(e.target.value);
+                  if (fieldErrors.openapi) setFieldErrors((p) => ({ ...p, openapi: undefined }));
+                }}
+                placeholder='{"openapi": "3.0.3", "info": {"title": "Orders API", "version": "1.0.0"}, "paths": {}}'
+                spellCheck={false}
+              />
+              {fieldErrors.openapi && (
+                <div className="invalid-feedback d-block">{fieldErrors.openapi}</div>
+              )}
+              <div className="form-text small mt-2">
+                Creates a <strong>spec-only</strong> project without inventing source file links or AST facts. Public URLs are SSRF-checked on the backend. Postman collections are unsupported (export as OpenAPI 3.0 JSON/YAML first).
+              </div>
+            </div>
+          )}
+
           {/* Action Bar + Optional AI Enrichment */}
           <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4 pt-3 border-top">
             <div className="form-check form-switch mb-0 d-flex align-items-center gap-2">
@@ -692,8 +992,12 @@ export default function ProjectUploader({
                   {enrichProgress
                     ? `AI Drafting (${enrichProgress.completed}/${enrichProgress.total})...`
                     : isLoading
-                      ? "Running AST Extraction..."
-                      : "Run AST Extraction"}
+                      ? mode === "openapi"
+                        ? "Importing OpenAPI Spec..."
+                        : "Running AST Extraction..."
+                      : mode === "openapi"
+                        ? "Import OpenAPI Spec"
+                        : "Run AST Extraction"}
                 </span>
               </button>
             </div>

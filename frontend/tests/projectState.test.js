@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { synchronizeSpecification } from "../src/utils/specSynchronization.js";
+import { buildSyncReviewPlan, synchronizeSpecification } from "../src/utils/specSynchronization.js";
+import { createVersionSnapshot } from "../src/utils/projectHistory.js";
 import { applyDraft, applyImport, applyEndpointDocs } from "../src/utils/projectState.js";
 import { createDefaultState, loadState, saveState, STORAGE_KEY, getStorageWarning } from "../src/utils/localStorage.js";
 
@@ -110,4 +111,68 @@ it("binds visual documentation edits to the canonical operation and preserves so
   const changed = applyEndpointDocs(state, [{ ...state.endpoints[0], description: "Authored" }]);
   expect(JSON.parse(changed.draft.text).paths["/a"].get.description).toBe("Authored");
   expect(changed.project.sourceRevision).toBe("source");
+});
+
+it("imports OpenAPI specs as spec-only projects without inventing source links", () => {
+  const openApiSpec = {
+    openapi: "3.0.3",
+    info: { title: "Imported", version: "1.0.0" },
+    paths: { "/orders": { get: { summary: "List", responses: { "200": { description: "OK" } } } } },
+  };
+  const next = applyImport(
+    createDefaultState(),
+    {
+      origin: "spec:orders.yaml",
+      sourceKind: "openapi-spec",
+      openApiSpec,
+      openApiText: JSON.stringify(openApiSpec),
+      openApiFormat: "json",
+      endpoints: [{ method: "GET", path: "/orders", source_file: null, line_number: null, provenance: { origin_type: "human-authored", source_file: null, line_number: null, extraction_method: "openapi-import" } }],
+      fingerprint: "fp-1",
+    },
+    "rev-1"
+  );
+  expect(next.project.sourceKind).toBe("openapi-spec");
+  expect(next.specs["parsed-preview"]).toEqual(openApiSpec);
+  expect(next.draft.status).toBe("valid");
+  expect(next.project.specSourceRevision).toBe("fp-1");
+  expect(next.endpoints[0].source_file).toBeNull();
+});
+
+it("builds a sync review plan with additions, removals, rename ambiguity, and preserved docs", () => {
+  const prev = {
+    openapi: "3.0.3",
+    info: { title: "Orders", version: "1.0.0" },
+    paths: {
+      "/orders": { get: { summary: "List orders", description: "Authored docs", responses: { "200": { description: "OK" } } } },
+      "/legacy": { get: { summary: "Old", responses: { "200": { description: "OK" } } } },
+    },
+  };
+  const generated = {
+    openapi: "3.0.3",
+    info: { title: "Orders", version: "1.0.0" },
+    paths: {
+      "/orders": { get: { summary: "Generated", responses: { "200": { description: "OK" } } } },
+      "/v2/legacy": { get: { summary: "New", responses: { "200": { description: "OK" } } } },
+    },
+  };
+  const plan = buildSyncReviewPlan(prev, generated, null, { specRevision: 2, specSourceRevision: "abc12345", sourceRevision: "def67890" });
+  expect(plan.additions).toEqual(["GET /v2/legacy"]);
+  expect(plan.removals).toEqual(["GET /legacy"]);
+  expect(plan.retainedDocs).toEqual(["GET /orders"]);
+  expect(plan.unknowns.length).toBeGreaterThan(0);
+  expect(plan.conflicts.length).toBeGreaterThan(0);
+
+  const nonRemovalPlan = buildSyncReviewPlan(
+    { openapi: "3.0.3", info: { title: "Orders", version: "1.0.0" }, paths: { "/orders": prev.paths["/orders"] } },
+    generated,
+    null,
+    { specRevision: 2 }
+  );
+  expect(nonRemovalPlan.conflicts).toEqual([]);
+  expect(nonRemovalPlan.candidate.paths["/orders"].get.description).toBe("Authored docs");
+
+  const snap = createVersionSnapshot({ spec: prev, project: { specRevision: 2 }, label: "Pre-sync", reason: "pre-sync" });
+  expect(snap.reason).toBe("pre-sync");
+  expect(snap.fingerprint).toBeTruthy();
 });
