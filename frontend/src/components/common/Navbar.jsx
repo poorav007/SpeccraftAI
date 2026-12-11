@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   FileCode2,
+  FlaskConical,
   FolderGit2,
   FolderPlus,
   GitCompareArrows,
@@ -42,6 +43,9 @@ export default function Navbar({
   onToggleTheme,
   navCollapsed = false,
   onToggleNavCollapse,
+  endpoints = [],
+  selectedEndpointKey = null,
+  onSelectEndpoint,
 }) {
   const [internalStatus, setInternalStatus] = useState({
     checked: false,
@@ -52,6 +56,8 @@ export default function Navbar({
   });
   const [showWorkspaceManager, setShowWorkspaceManager] = useState(false);
   const [newWorkspaceTitle, setNewWorkspaceTitle] = useState("");
+  const [treeSearch, setTreeSearch] = useState("");
+  const [treeExpanded, setTreeExpanded] = useState(true);
 
   useEffect(() => {
     if (externalBackendStatus !== undefined) return undefined;
@@ -113,6 +119,14 @@ export default function Navbar({
       Icon: FileCode2,
       badge: hasSpec ? "Ready" : null,
       badgeVariant: "sc-pill-ready",
+    },
+    {
+      id: "testing",
+      hash: "#testing",
+      label: "API Testing",
+      shortLabel: "Testing",
+      Icon: FlaskConical,
+      badge: null,
     },
     {
       id: "diff",
@@ -437,6 +451,69 @@ export default function Navbar({
             );
           })}
         </nav>
+
+        {/* Collapsible Sidebar Endpoint Tree (6C.2) */}
+        {!navCollapsed && endpoints.length > 0 && (
+          <div className="sc-sidebar-tree d-none d-md-flex" aria-label="Sidebar endpoint tree">
+            <div className="d-flex align-items-center justify-content-between px-1 mb-1">
+              <button
+                type="button"
+                className="btn btn-link btn-sm p-0 text-decoration-none text-muted fw-semibold text-uppercase"
+                style={{ fontSize: "10px", letterSpacing: "0.08em" }}
+                onClick={() => setTreeExpanded((v) => !v)}
+                aria-expanded={treeExpanded}
+              >
+                Endpoints ({endpoints.length}) {treeExpanded ? "▾" : "▸"}
+              </button>
+            </div>
+            {treeExpanded && (
+              <>
+                <input
+                  type="search"
+                  className="form-control form-control-sm mb-1"
+                  style={{ fontSize: "11.5px", minHeight: "28px" }}
+                  placeholder="Search resources..."
+                  aria-label="Search sidebar endpoints"
+                  value={treeSearch}
+                  onChange={(e) => setTreeSearch(e.target.value)}
+                />
+                <div style={{ maxHeight: "220px", overflowY: "auto" }}>
+                  {endpoints
+                    .filter((ep) => {
+                      const q = treeSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        String(ep.path || "").toLowerCase().includes(q) ||
+                        String(ep.method || "").toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 60)
+                    .map((ep) => {
+                      const key = `${String(ep.method || "GET").toUpperCase()} ${ep.path}`;
+                      const active = selectedEndpointKey === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`sc-tree-op ${active ? "active" : ""}`}
+                          title={key}
+                          onClick={() => onSelectEndpoint?.(ep)}
+                        >
+                          <span
+                            className="fw-semibold flex-shrink-0"
+                            style={{ fontSize: "10px", minWidth: "38px" }}
+                          >
+                            {String(ep.method || "GET").toUpperCase()}
+                          </span>
+                          <span className="sc-tree-path">{ep.path}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </>
+            )}
+          </div>
+        )}
 
         {/* Bottom Workspace Settings */}
         <div className="sc-sidebar-footer" aria-label="Workspace settings">

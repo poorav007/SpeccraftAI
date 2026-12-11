@@ -180,6 +180,7 @@ export default function SwaggerPreview({
                   darkMode: isDark,
                   forceDarkModeState: isDark ? "dark" : "light",
                   hideDarkModeToggle: true,
+                  theme: "default",
                   showSidebar,
                   hideClientButton: true,
                   documentDownloadType: allowDownload ? "both" : "none",

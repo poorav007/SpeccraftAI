@@ -730,6 +730,16 @@ export default function App() {
         onToggleTheme={handleToggleTheme}
         navCollapsed={navCollapsed}
         onToggleNavCollapse={handleToggleNavCollapse}
+        endpoints={state.endpoints || []}
+        selectedEndpointKey={explorerState.selectedKey}
+        onSelectEndpoint={(ep) => {
+          setExplorerState((prev) => ({ ...prev, selectedKey: getEndpointKey(ep) }));
+          if (!["analysis", "editor", "testing"].includes(activeScreen)) {
+            setActiveScreen("analysis");
+          } else if (activeScreen === "editor") {
+            setSpecViewRequest({ mode: "split", path: ep.path, nonce: Date.now() });
+          }
+        }}
       />
 
       {/* Persistent Docked Right AI Assistant Sidebar */}
@@ -762,32 +772,33 @@ export default function App() {
         onNavigate={(screenId) => setActiveScreen(screenId)}
       />
 
-      {/* Floating Bottom-Right AI Assistant Island */}
-      {!aiCopilotOpen && (
-        <div
-          className="sc-ai-island-wrap"
-          data-hidden={aiCopilotOpen ? "true" : "false"}
-          aria-hidden={aiCopilotOpen}
-        >
-          <button
-            type="button"
-            className="sc-ai-island-btn"
-            ref={aiLauncherRef}
-            onClick={() => handleToggleAiCopilot(true)}
-            aria-label="Open AI Assistant"
-            title="Open AI Assistant"
-            tabIndex={aiCopilotOpen ? -1 : 0}
-          >
-            <span className="sc-ai-island-icon" aria-hidden="true">
-              <Sparkles size={15} strokeWidth={2.1} />
-            </span>
-            <span className="sc-ai-island-label">AI Assistant</span>
-          </button>
-        </div>
-      )}
-
       {/* Main Studio Workspace */}
-      <main id="main-content" tabIndex={-1} className="sc-main-content">
+      <main id="main-content" tabIndex={-1} className="sc-main-content d-flex flex-column">
+        <header className="sc-workspace-header" aria-label="Workspace header">
+          <div className="d-flex align-items-center gap-2 min-width-0 small">
+            <span className="fw-semibold text-truncate">
+              {state.project?.workspaceTitle || state.project?.name || "SpecCraft AI"}
+            </span>
+            <span className="text-muted">/</span>
+            <span className="text-secondary text-capitalize">{activeScreen === "analysis" ? "API Explorer" : activeScreen === "diff" ? "Change Review" : activeScreen}</span>
+          </div>
+          <div className="d-flex align-items-center gap-2 flex-shrink-0">
+            <span className="badge bg-secondary-subtle text-secondary border sc-tabular-nums" style={{ fontSize: "11px" }}>
+              rev {currentSpecRevision}
+            </span>
+            <button
+              type="button"
+              ref={aiLauncherRef}
+              className={`btn btn-sm ${aiCopilotOpen ? "btn-primary" : "btn-outline-secondary"}`}
+              onClick={() => handleToggleAiCopilot(!aiCopilotOpen)}
+              aria-expanded={aiCopilotOpen}
+              aria-label={aiCopilotOpen ? "Close AI Assistant" : "Open AI Assistant"}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              <span>AI Assistant</span>
+            </button>
+          </div>
+        </header>
         {storageError && (
           <div className="alert alert-danger m-3 mb-0" role="alert">
             {storageError}{" "}
@@ -1049,6 +1060,12 @@ export default function App() {
             />
           )}
         </div>
+        <footer className="sc-workspace-footer" aria-label="Workspace status bar">
+          <span>
+            Revision {currentSpecRevision} · {state.draft?.status === "valid" ? "Spec valid" : state.draft ? `Draft ${state.draft.status}` : "No spec"}
+          </span>
+          <span>{effectiveBackendOnline ? "Backend connected" : "Local mode"}</span>
+        </footer>
       </main>
     </div>
   );
